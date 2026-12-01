@@ -26,6 +26,9 @@ public class IntentNodeCreateRequest {
     private List<String> examples;
     private String collectionName;
     private String mcpToolId;
+
+    /** MCP 工具执行前是否强制确认，1 开启，0 使用服务端的只读声明。 */
+    private Integer requireConfirm;
     private Integer topK;
     private Integer kind;
     private Integer sortOrder;

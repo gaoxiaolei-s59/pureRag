@@ -3,8 +3,8 @@ package org.puregxl.site.mcp.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.puregxl.site.mcp.dao.entity.ResumeEntity;
 import org.puregxl.site.mcp.dao.mapper.ResumeMapper;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
+import org.springaicommunity.mcp.annotation.McpTool;
+import org.springaicommunity.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -56,15 +56,15 @@ public class RagToolService {
             )
     );
 
-    @Tool(name = "rag_ping", description = "检查 RAG MCP 服务是否可用")
+    @McpTool(annotations = @McpTool.McpAnnotations(readOnlyHint = true), name = "rag_ping", description = "检查 RAG MCP 服务是否可用")
     public String ping() {
         return "rag-mcp is running";
     }
 
-    @Tool(name = "rag_search", description = "从 RAG 知识库中检索与 query 最相关的片段，并返回 fileId 方便追溯来源文件")
+    @McpTool(annotations = @McpTool.McpAnnotations(readOnlyHint = true), name = "rag_search", description = "从 RAG 知识库中检索与 query 最相关的片段，并返回 fileId 方便追溯来源文件")
     public List<SearchResult> search(
-            @ToolParam(description = "检索问题或关键词") String query,
-            @ToolParam(description = "最多返回多少条结果", required = false) Integer topK) {
+            @McpToolParam(description = "检索问题或关键词") String query,
+            @McpToolParam(description = "最多返回多少条结果", required = false) Integer topK) {
 
         int limit = normalizeTopK(topK);
         List<String> queryTerms = tokenize(query);
@@ -77,10 +77,10 @@ public class RagToolService {
                 .toList();
     }
 
-    @Tool(name = "rag_answer", description = "基于 RAG 知识库生成简短答案，并附带 fileId 引用")
+    @McpTool(annotations = @McpTool.McpAnnotations(readOnlyHint = true), name = "rag_answer", description = "基于 RAG 知识库生成简短答案，并附带 fileId 引用")
     public RagAnswer answer(
-            @ToolParam(description = "用户问题") String question,
-            @ToolParam(description = "最多使用多少条检索结果", required = false) Integer topK) {
+            @McpToolParam(description = "用户问题") String question,
+            @McpToolParam(description = "最多使用多少条检索结果", required = false) Integer topK) {
 
         List<SearchResult> contexts = search(question, topK);
         if (contexts.isEmpty()) {
@@ -101,9 +101,9 @@ public class RagToolService {
 
 
 
-    @Tool(name = "resume_list_by_user_id", description = "根据用户ID查询该用户的简历列表")
+    @McpTool(annotations = @McpTool.McpAnnotations(readOnlyHint = true), name = "resume_list_by_user_id", description = "根据用户ID查询该用户的简历列表")
     public List<ResumeEntity> listResumesByUserId(
-            @ToolParam(description = "用户ID") Long userId) {
+            @McpToolParam(description = "用户ID") Long userId) {
 
         if (userId == null || userId <= 0) {
             return List.of();

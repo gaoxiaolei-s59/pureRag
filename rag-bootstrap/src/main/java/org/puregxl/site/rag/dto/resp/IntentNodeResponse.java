@@ -58,6 +58,9 @@ public class IntentNodeResponse {
      */
     private String mcpToolId;
 
+    /** MCP 工具执行前是否强制确认，1 开启，0 使用服务端的只读声明。 */
+    private Integer requireConfirm;
+
     /**
      * 节点类型。
      */

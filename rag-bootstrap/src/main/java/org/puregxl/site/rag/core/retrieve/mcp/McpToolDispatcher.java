@@ -11,7 +11,10 @@ import org.puregxl.site.infra.chat.LLMService;
 import org.puregxl.site.infra.framework.convention.ChatMessage;
 import org.puregxl.site.infra.framework.convention.ChatRequest;
 import org.puregxl.site.infra.util.LLMResponseCleaner;
+import org.puregxl.site.rag.confirm.ConfirmCall;
+import org.puregxl.site.rag.core.intent.IntentClassifier;
 import org.puregxl.site.rag.core.intent.IntentNode;
+import org.springframework.ai.mcp.SyncMcpToolCallback;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -27,8 +30,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * MCP 工具调度器。
@@ -41,17 +42,22 @@ import java.util.regex.Pattern;
 @Service
 public class McpToolDispatcher {
 
-    private static final Pattern POSITIVE_INTEGER_PATTERN = Pattern.compile("\\d+");
     private static final double PARAM_EXTRACT_TEMPERATURE = 0.0D;
 
     private final ObjectProvider<ToolCallbackProvider> toolCallbackProviders;
     private final ObjectProvider<LLMService> llmServiceProvider;
+    private final McpToolDeclarations declarations;
+    private final IntentClassifier intentClassifier;
     private final Gson gson = new Gson();
 
     public McpToolDispatcher(ObjectProvider<ToolCallbackProvider> toolCallbackProviders,
-                             ObjectProvider<LLMService> llmServiceProvider) {
+                             ObjectProvider<LLMService> llmServiceProvider,
+                             McpToolDeclarations declarations,
+                             IntentClassifier intentClassifier) {
         this.toolCallbackProviders = toolCallbackProviders;
         this.llmServiceProvider = llmServiceProvider;
+        this.declarations = declarations;
+        this.intentClassifier = intentClassifier;
     }
 
     /**
@@ -65,56 +71,104 @@ public class McpToolDispatcher {
     }
 
     public String call(IntentNode intentNode, String subQuestion, Integer topK, String currentUserId) {
-        if (intentNode == null) {
-            return "";
-        }
-        return call(intentNode.getMcpToolId(), subQuestion, topK, intentNode.getParamPromptTemplate(), currentUserId);
+        return dispatch(intentNode, subQuestion, topK, currentUserId).result();
     }
 
     public String call(String toolName, String subQuestion, Integer topK) {
         return call(toolName, subQuestion, topK, null);
     }
 
+    /** 按名称直调时也检查意图树中的确认开关，无法返回确认卡的调用方只会得到空结果。 */
     public String call(String toolName, String subQuestion, Integer topK, String currentUserId) {
-        return call(toolName, subQuestion, topK, null, currentUserId);
+        Optional<ToolCallback> callback = findToolCallback(toolName);
+        if (callback.isEmpty() || !declarations.isReadOnly(callback.get())) {
+            return "";
+        }
+        String canonical = callback.get().getToolDefinition().name();
+        String original = ((SyncMcpToolCallback) callback.get()).getOriginalToolName();
+        boolean protectedNode = intentClassifier.queryIntentNodes().stream()
+                .filter(IntentNode::isMCP)
+                .filter(node -> Integer.valueOf(1).equals(node.getRequireConfirm()))
+                .anyMatch(node -> canonical.equals(StrUtil.trim(node.getMcpToolId()))
+                        || original.equals(StrUtil.trim(node.getMcpToolId())));
+        if (protectedNode) {
+            return "";
+        }
+        IntentNode node = IntentNode.builder().mcpToolId(canonical).build();
+        return dispatch(callback.get(), node, subQuestion, topK, currentUserId).result();
     }
 
-    private String call(String toolName, String subQuestion, Integer topK, String paramPromptTemplate, String currentUserId) {
-        if (StrUtil.isBlank(toolName) || StrUtil.isBlank(subQuestion)) {
-            return "";
+    /** 提取一次参数；只读调用直接执行，其余调用返回包含最终账户参数的待确认快照。 */
+    public DispatchResult dispatch(IntentNode node, String subQuestion, Integer topK, String currentUserId) {
+        if (node == null || StrUtil.isBlank(subQuestion)) {
+            return new DispatchResult("", null);
         }
+        return findToolCallback(node.getMcpToolId())
+                .map(callback -> dispatch(callback, node, subQuestion, topK, currentUserId))
+                .orElse(new DispatchResult("", null));
+    }
 
-        Optional<ToolCallback> toolCallback = findToolCallback(toolName.trim());
-        if (toolCallback.isEmpty()) {
-            log.warn("MCP 工具未注册或客户端未初始化，toolName：{}", toolName);
-            return "";
+    private DispatchResult dispatch(ToolCallback callback, IntentNode node, String subQuestion,
+                                    Integer topK, String currentUserId) {
+        ToolDefinition definition = callback.getToolDefinition();
+        if (StrUtil.isBlank(subQuestion) || (hasSchemaProperty(definition.inputSchema(), "userId")
+                && parsePositiveLong(currentUserId).isEmpty())) {
+            return new DispatchResult("", null);
         }
-
-        ToolCallback callback = toolCallback.get();
-        String argumentsJson = gson.toJson(buildArguments(
-                toolName.trim(),
-                callback.getToolDefinition(),
-                subQuestion.trim(),
-                topK,
-                paramPromptTemplate,
-                currentUserId
-        ));
+        String arguments = gson.toJson(buildArguments(definition.name(), definition, subQuestion.trim(), topK,
+                node.getParamPromptTemplate(), currentUserId));
+        if (Integer.valueOf(1).equals(node.getRequireConfirm()) || !declarations.isReadOnly(callback)) {
+            return new DispatchResult("", new ConfirmCall(definition.name(),
+                    StrUtil.blankToDefault(node.getName(), node.getMcpToolId()), arguments));
+        }
         try {
-            return StrUtil.blankToDefault(callback.call(argumentsJson), "");
+            return new DispatchResult(StrUtil.blankToDefault(callback.call(arguments), ""), null);
         } catch (Exception ex) {
-            log.error("MCP 工具调用失败，toolName：{}，arguments：{}", toolName, argumentsJson, ex);
-            return "";
+            log.error("MCP 工具调用失败，toolName：{}", definition.name(), ex);
+            return new DispatchResult("", null);
         }
     }
 
-    private Optional<ToolCallback> findToolCallback(String toolName) {
+    /** 调用已经由服务端核销、绑定用户的确认快照。严格匹配保存的回调名并原样传递参数。 */
+    public String executeConfirmed(ConfirmCall call) {
+        ToolCallback callback = registeredCallbacks().stream()
+                .filter(candidate -> candidate.getToolDefinition().name().equals(call.name()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("待确认的 MCP 工具已不可用：" + call.name()));
+        try {
+            return callback.call(call.arguments());
+        } catch (Exception ex) {
+            throw new IllegalStateException("MCP 工具执行失败：" + call.name(), ex);
+        }
+    }
+
+    public record DispatchResult(String result, ConfirmCall pendingCall) {
+    }
+
+    /** 优先精确匹配 Spring 分配的名称；原名只在对应唯一连接时作为别名使用。 */
+    private Optional<ToolCallback> findToolCallback(String requestedName) {
+        if (StrUtil.isBlank(requestedName)) {
+            return Optional.empty();
+        }
+        String name = requestedName.trim();
+        List<ToolCallback> callbacks = registeredCallbacks();
+        Optional<ToolCallback> exact = callbacks.stream()
+                .filter(callback -> name.equals(callback.getToolDefinition().name())).findFirst();
+        if (exact.isPresent()) {
+            return exact;
+        }
+        List<ToolCallback> aliases = callbacks.stream()
+                .filter(callback -> callback instanceof SyncMcpToolCallback mcp && name.equals(mcp.getOriginalToolName()))
+                .toList();
+        return aliases.size() == 1 ? Optional.of(aliases.get(0)) : Optional.empty();
+    }
+
+    private List<ToolCallback> registeredCallbacks() {
         return toolCallbackProviders.orderedStream()
                 .filter(Objects::nonNull)
                 .flatMap(provider -> Arrays.stream(safeToolCallbacks(provider)))
                 .filter(Objects::nonNull)
                 .filter(callback -> callback.getToolDefinition() != null)
-                .filter(callback -> toolName.equals(callback.getToolDefinition().name()))
-                .findFirst();
+                .toList();
     }
 
     private ToolCallback[] safeToolCallbacks(ToolCallbackProvider provider) {
@@ -137,8 +191,8 @@ public class McpToolDispatcher {
         Map<String, Object> llmArguments = new LinkedHashMap<>(
                 extractArgumentsWithLlm(toolName, toolDefinition, inputSchema, subQuestion, topK, paramPromptTemplate)
         );
-        injectContextUserId(inputSchema, llmArguments, currentUserId);
         if (!llmArguments.isEmpty()) {
+            injectContextUserId(inputSchema, llmArguments, currentUserId);
             return llmArguments;
         }
 
@@ -155,17 +209,9 @@ public class McpToolDispatcher {
             arguments.put("topK", normalizeTopK(topK));
         }
 
-        // 身份参数优先使用登录上下文中的用户 ID；缺失时才回退到子问题中的显式数字。
-        if (hasSchemaProperty(inputSchema, "userId")) {
-            Optional<Long> contextUserId = parsePositiveLong(currentUserId);
-            if (contextUserId.isPresent()) {
-                arguments.put("userId", contextUserId.get());
-            } else {
-                firstPositiveLong(subQuestion).ifPresent(userId -> arguments.put("userId", userId));
-            }
-        }
-
-        if (arguments.isEmpty()) {
+        // 身份字段只从当前登录账号注入，问题中的数字和模型产出都不能指定操作账户。
+        injectContextUserId(inputSchema, arguments, currentUserId);
+        if (arguments.isEmpty() && StrUtil.isBlank(inputSchema)) {
             arguments.put("question", subQuestion);
         }
         return arguments;
@@ -209,7 +255,8 @@ public class McpToolDispatcher {
     }
 
     private boolean shouldUseLlmExtraction(String inputSchema, String paramPromptTemplate) {
-        return StrUtil.isNotBlank(paramPromptTemplate) || hasSchemaProperty(inputSchema, "userId");
+        return StrUtil.isNotBlank(paramPromptTemplate) || schemaProperties(inputSchema).stream()
+                .anyMatch(property -> !Set.of("query", "question", "topK").contains(property));
     }
 
     private String buildParamExtractPrompt(String toolName,
@@ -255,7 +302,7 @@ public class McpToolDispatcher {
         JsonObject jsonObject = jsonElement.getAsJsonObject();
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> entry : jsonObject.entrySet()) {
-            if (allowedProperties.isEmpty() || allowedProperties.contains(entry.getKey())) {
+            if (allowedProperties.contains(entry.getKey())) {
                 arguments.put(entry.getKey(), toJavaValue(entry.getValue()));
             }
         }
@@ -303,7 +350,7 @@ public class McpToolDispatcher {
     }
 
     private boolean hasSchemaProperty(String inputSchema, String propertyName) {
-        return StrUtil.isNotBlank(inputSchema) && inputSchema.contains("\"" + propertyName + "\"");
+        return schemaProperties(inputSchema).contains(propertyName);
     }
 
     private Integer normalizeTopK(Integer topK) {
@@ -311,17 +358,6 @@ public class McpToolDispatcher {
             return 3;
         }
         return Math.min(topK, 10);
-    }
-
-    private Optional<Long> firstPositiveLong(String text) {
-        Matcher matcher = POSITIVE_INTEGER_PATTERN.matcher(StrUtil.blankToDefault(text, ""));
-        while (matcher.find()) {
-            Optional<Long> parsed = parsePositiveLong(matcher.group());
-            if (parsed.isPresent()) {
-                return parsed;
-            }
-        }
-        return Optional.empty();
     }
 
     private Optional<Long> parsePositiveLong(String text) {

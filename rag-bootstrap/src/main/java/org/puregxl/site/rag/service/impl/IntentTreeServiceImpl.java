@@ -19,6 +19,7 @@ import org.puregxl.site.rag.dto.req.IntentNodeUpdateRequest;
 import org.puregxl.site.rag.dto.resp.IntentNodeResponse;
 import org.puregxl.site.framework.exception.ClientException;
 import org.puregxl.site.rag.service.IntentTreeService;
+import org.puregxl.site.rag.enums.IntentKind;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -59,7 +60,25 @@ public class IntentTreeServiceImpl implements IntentTreeService {
         if (request == null) {
             throw new ClientException("意图节点创建参数不能为空");
         }
-        intentTreeMapper.insert(IntentNodeDO.builder().kbId(request.getKbId()).intentCode(request.getIntentCode()).name(request.getName()).level(request.getLevel()).parentCode(request.getParentCode()).description(request.getDescription()).examples(toExamplesJson(request.getExamples())).collectionName(resolveCollectionName(request.getKbId(), request.getCollectionName())).mcpToolId(request.getMcpToolId()).topK(request.getTopK()).kind(request.getKind()).sortOrder(request.getSortOrder()).enabled(request.getEnabled()).promptSnippet(request.getPromptSnippet()).promptTemplate(request.getPromptTemplate()).paramPromptTemplate(request.getParamPromptTemplate()).build());
+        intentTreeMapper.insert(IntentNodeDO.builder()
+                .kbId(request.getKbId())
+                .intentCode(request.getIntentCode())
+                .name(request.getName())
+                .level(request.getLevel())
+                .parentCode(request.getParentCode())
+                .description(request.getDescription())
+                .examples(toExamplesJson(request.getExamples()))
+                .collectionName(resolveCollectionName(request.getKbId(), request.getCollectionName()))
+                .mcpToolId(request.getMcpToolId())
+                .requireConfirm(normalizeConfirm(request.getKind(), request.getRequireConfirm()))
+                .topK(request.getTopK())
+                .kind(request.getKind())
+                .sortOrder(request.getSortOrder())
+                .enabled(request.getEnabled())
+                .promptSnippet(request.getPromptSnippet())
+                .promptTemplate(request.getPromptTemplate())
+                .paramPromptTemplate(request.getParamPromptTemplate())
+                .build());
         intentTreeCacheManager.clear();
     }
 
@@ -84,6 +103,9 @@ public class IntentTreeServiceImpl implements IntentTreeService {
         existing.setExamples(toExamplesJson(request.getExamples()));
         existing.setCollectionName(resolveCollectionName(request.getKbId(), request.getCollectionName()));
         existing.setMcpToolId(request.getMcpToolId());
+        // 老版表单不传此字段时保留现有策略，切换为非 MCP 节点时清零。
+        Integer confirm = request.getRequireConfirm() == null ? existing.getRequireConfirm() : request.getRequireConfirm();
+        existing.setRequireConfirm(normalizeConfirm(request.getKind(), confirm));
         existing.setTopK(request.getTopK());
         existing.setKind(request.getKind());
         existing.setSortOrder(request.getSortOrder());
@@ -131,6 +153,7 @@ public class IntentTreeServiceImpl implements IntentTreeService {
         response.setParentId(nodeDO.getParentCode());
         response.setCollectionName(nodeDO.getCollectionName());
         response.setMcpToolId(nodeDO.getMcpToolId());
+        response.setRequireConfirm(nodeDO.getRequireConfirm());
         response.setKind(org.puregxl.site.rag.enums.IntentKind.fromCode(nodeDO.getKind()));
         response.setTopK(nodeDO.getTopK());
         response.setSortOrder(nodeDO.getSortOrder());
@@ -139,6 +162,10 @@ public class IntentTreeServiceImpl implements IntentTreeService {
         response.setPromptTemplate(nodeDO.getPromptTemplate());
         response.setParamPromptTemplate(nodeDO.getParamPromptTemplate());
         return response;
+    }
+
+    private int normalizeConfirm(Integer kind, Integer confirm) {
+        return IntentKind.MCP == IntentKind.fromCode(kind) && Integer.valueOf(1).equals(confirm) ? 1 : 0;
     }
 
     private IntentNodeDO getRequiredNode(String id) {

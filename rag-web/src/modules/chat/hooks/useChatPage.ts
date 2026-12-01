@@ -1,240 +1,229 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getStoredUserId } from "../../auth/storage";
 import {
-  fetchConversationMessages,
-  fetchConversations,
-  stopChatTask,
-  streamChat
+  fetchConversationMessages, fetchConversations, fetchPendingConfirmation, resumeChat, stopChatTask, streamChat
 } from "../services/chat";
-import { ChatMessage, Conversation } from "../types";
+import { ChatHandlers, ChatMessage, ConfirmationCard, Conversation } from "../types";
 
 function createConversationId() {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-function createMessageId() {
-  return crypto.randomUUID();
-}
-
-function toChatHistoryMessage(role: string, content: string): ChatMessage {
-  return {
-    id: createMessageId(),
-    role: role === "assistant" || role === "system" ? role : "user",
-    content
-  };
+function chatMessage(role: string, content: string, id: string = crypto.randomUUID()): ChatMessage {
+  return { id, role: role === "assistant" || role === "system" ? role : "user", content };
 }
 
 export function useChatPage() {
-  const [notice, setNotice] = useState("准备就绪");
-  const [conversationId, setConversationId] = useState(createConversationId());
+  const userId = getStoredUserId();
+  const selectionKey = `rag-web:chat:${userId}`;
+  const [restoredId] = useState(() => userId ? sessionStorage.getItem(selectionKey) : null);
+  const [conversationId, setConversationId] = useState(() => restoredId || createConversationId());
+  const [notice, setNotice] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationSearch, setConversationSearch] = useState("");
   const [question, setQuestion] = useState("");
   const [deepThinking, setDeepThinking] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
-  const taskIdRef = useRef("");
-  const userId = getStoredUserId();
+  const [pending, setPending] = useState<ConfirmationCard | null>(null);
+  const [lookup, setLookup] = useState<"ready" | "checking" | "unknown">(restoredId ? "checking" : "ready");
+  const active = useRef<AbortController | null>(null);
+  const taskId = useRef("");
+  const composerBlocked = !!pending || lookup !== "ready";
 
-  function finalizeAssistantThinking(messageId: string) {
-    setMessages((current) =>
-      current.map((message) => {
-        if (message.id !== messageId || !message.thinkingContent) {
-          return message;
-        }
-        return {
-          ...message,
-          thinkingCollapsed: true,
-          thinkingDurationSeconds: message.thinkingStartedAt
-            ? Math.max(1, Math.round((Date.now() - message.thinkingStartedAt) / 1000))
-            : message.thinkingDurationSeconds
-        };
-      })
-    );
-  }
+  useEffect(() => {
+    if (userId) void refreshConversations();
+    if (restoredId) void loadConversation(restoredId);
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, []);
 
-  async function stopActiveChat(showStoppedNotice = true) {
-    const taskId = taskIdRef.current;
-    let stopFailed = false;
-    if (taskId) {
-      try {
-        await stopChatTask(taskId);
-      } catch (error) {
-        stopFailed = true;
-        setNotice(error instanceof Error ? error.message : "停止聊天失败");
-      }
-    }
-    abortRef.current?.abort();
-    taskIdRef.current = "";
-    setChatLoading(false);
-    if (showStoppedNotice && !stopFailed) {
-      setNotice("已停止当前聊天请求");
-    }
-  }
-
-  async function refreshConversations(nextUserId = userId) {
-    if (!nextUserId) {
-      setConversations([]);
-      return;
-    }
+  async function refreshConversations() {
+    if (!userId) return;
     try {
-      const records = await fetchConversations(nextUserId);
-      setConversations(records ?? []);
+      setConversations((await fetchConversations(userId)) ?? []);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "刷新会话失败");
     }
   }
 
-  async function selectConversation(conversation: Conversation) {
-    await stopActiveChat(false);
-    setConversationId(conversation.id);
-    setQuestion("");
-    setDeepThinking(conversation.deepThinking === 1);
+  /** 切换前先使旧请求失效，迟到的历史记录、确认卡和流结束回调都不能更新新会话。 */
+  function detachChat() {
+    active.current?.abort();
+    active.current = null;
+    const previousTask = taskId.current;
+    taskId.current = "";
     setChatLoading(false);
-    try {
-      const historyMessages = await fetchConversationMessages(conversation.id);
-      setMessages((historyMessages ?? []).map((item) => toChatHistoryMessage(item.role, item.content)));
-      setNotice(`已切换到会话：${conversation.title || conversation.id}`);
-    } catch (error) {
-      setMessages([]);
-      setNotice(error instanceof Error ? error.message : "加载历史会话失败");
+    return previousTask;
+  }
+
+  function switchAway() {
+    const previousTask = detachChat();
+    if (previousTask) void stopChatTask(previousTask).catch(() => {});
+    setQuestion("");
+    setMessages([]);
+    setPending(null);
+    setNotice("");
+  }
+
+  /**
+   * 待裁决的一轮尚未写入历史，读服务端快照时补回问题与助手占位。
+   * 无法确认状态时保持输入锁定，允许重新查询或切换会话。
+   */
+  async function loadConversation(id: string, report = "") {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setLookup("checking");
+    const [history, confirmation] = await Promise.allSettled([
+      fetchConversationMessages(id, controller.signal), fetchPendingConfirmation(id, controller.signal)
+    ]);
+    if (active.current !== controller) return;
+    active.current = null;
+
+    const records = history.status === "fulfilled"
+      ? (history.value ?? []).map(item => chatMessage(item.role, item.content)) : [];
+    if (confirmation.status === "rejected") {
+      if (records.length) setMessages(records);
+      setPending(null);
+      setLookup("unknown");
+      setNotice([report, "暂时无法核对待确认状态"].filter(Boolean).join("。"));
+      return;
     }
+    const card = confirmation.value;
+    if (card) {
+      records.push(chatMessage("user", card.question), chatMessage("assistant", "", card.messageId));
+    }
+    // 网络中断后，历史可能正在落库；保留已显示的回答，以便用户核对。
+    if (records.length || !report) setMessages(records);
+    setPending(card);
+    setLookup("ready");
+    setNotice(history.status === "rejected" ? [report, "历史消息加载失败"].filter(Boolean).join("。") : report);
+  }
+
+  function selectConversation(conversation: Conversation) {
+    switchAway();
+    setConversationId(conversation.id);
+    sessionStorage.setItem(selectionKey, conversation.id);
+    setDeepThinking(conversation.deepThinking === 1);
+    return loadConversation(conversation.id);
   }
 
   function newConversation() {
-    void stopActiveChat(false);
+    switchAway();
+    sessionStorage.removeItem(selectionKey);
     setConversationId(createConversationId());
-    setMessages([]);
-    setQuestion("");
-    setChatLoading(false);
-    setNotice("已创建新对话");
+    setLookup("ready");
   }
 
-  async function sendMessage() {
-    const userQuestion = question.trim();
-    if (!userQuestion || chatLoading) {
-      return;
-    }
+  function updateMessage(id: string, update: (message: ChatMessage) => ChatMessage) {
+    setMessages(current => current.map(message => message.id === id ? update(message) : message));
+  }
 
-    await stopActiveChat(false);
+  function finishThinking(message: ChatMessage): ChatMessage {
+    return message.thinkingStartedAt ? {
+      ...message, thinkingCollapsed: true,
+      thinkingDurationSeconds: Math.max(1, Math.round((Date.now() - message.thinkingStartedAt) / 1000))
+    } : message;
+  }
+
+  /**
+   * 首次提问新建一轮，确认和拒绝则沿用挂起助手的消息 ID。
+   * 请求已发出即锁定按钮；连接中断只回查快照，不自动重发裁决。
+   */
+  async function runTurn(approved?: boolean) {
+    if (active.current || lookup !== "ready") return;
+    const userQuestion = question.trim();
+    const decision = approved !== undefined && pending
+      ? { conversationId, messageId: pending.messageId, approved } : null;
+    if (approved === undefined ? pending || !userQuestion : !decision) return;
+
     const controller = new AbortController();
-    const assistantMessageId = createMessageId();
-    abortRef.current = controller;
-    setQuestion("");
+    active.current = controller;
+    sessionStorage.setItem(selectionKey, conversationId);
+    const assistantId = decision?.messageId ?? crypto.randomUUID();
+    setNotice("");
     setChatLoading(true);
-    setMessages((current) => [
-      ...current,
-      { id: createMessageId(), role: "user", content: userQuestion },
-      {
-        id: assistantMessageId,
-        role: "assistant",
-        content: "",
-        thinkingContent: "",
-        thinkingCollapsed: false
-      }
-    ]);
+    if (!decision) {
+      setQuestion("");
+      setMessages(current => [...current, chatMessage("user", userQuestion), chatMessage("assistant", "", assistantId)]);
+    }
+    const handlers: ChatHandlers = {
+      onOpen: () => {
+        if (active.current === controller && decision) setPending(null);
+      },
+      onTask: id => {
+        if (active.current === controller) taskId.current = id;
+      },
+      onToken: text => {
+        if (active.current === controller) updateMessage(assistantId, message => ({ ...message, content: message.content + text }));
+      },
+      onThinking: text => {
+        if (active.current !== controller) return;
+        updateMessage(assistantId, message => ({
+          ...message, thinkingCollapsed: false, thinkingStartedAt: message.thinkingStartedAt ?? Date.now(),
+          thinkingContent: (message.thinkingContent ?? "") + text
+        }));
+      },
+      onConfirm: card => {
+        if (active.current !== controller) return;
+        updateMessage(assistantId, message => ({ ...finishThinking(message), id: card.messageId }));
+        setPending(card);
+      },
+      onError: message => { throw new Error(message); },
+      onCancelled: message => { if (active.current === controller) setNotice(message); },
+      onDone: () => {}
+    };
 
     try {
-      await streamChat(
-        { userQuestion, conversationId, deepThinking },
-        {
-          onTask: (taskId) => {
-            taskIdRef.current = taskId;
-          },
-          onToken: (text) => {
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantMessageId
-                  ? { ...message, content: `${message.content}${text}` }
-                  : message
-              )
-            );
-          },
-          onThinking: (text) => {
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantMessageId
-                  ? {
-                      ...message,
-                      thinkingCollapsed: false,
-                      thinkingStartedAt: message.thinkingStartedAt ?? Date.now(),
-                      thinkingContent: `${message.thinkingContent ?? ""}${text}`
-                    }
-                  : message
-              )
-            );
-          },
-          onError: (message) => {
-            setNotice(message);
-          },
-          onCancelled: (message) => {
-            finalizeAssistantThinking(assistantMessageId);
-            setNotice(message);
-          },
-          onDone: () => {
-            finalizeAssistantThinking(assistantMessageId);
-            setChatLoading(false);
-            taskIdRef.current = "";
-            void refreshConversations();
-          }
-        },
-        controller.signal
-      );
+      if (decision) await resumeChat(decision, handlers, controller.signal);
+      else await streamChat({ userQuestion, conversationId, deepThinking }, handlers, controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted) {
-        setNotice(error instanceof Error ? error.message : "聊天请求失败");
-      }
-    } finally {
-      finalizeAssistantThinking(assistantMessageId);
-      taskIdRef.current = "";
+      if (active.current !== controller) return;
       setChatLoading(false);
+      taskId.current = "";
+      const detail = error instanceof Error ? error.message : "聊天请求失败";
+      await loadConversation(conversationId, decision ? `裁决结果请以会话记录为准。${detail}` : detail);
+    } finally {
+      if (active.current === controller) {
+        updateMessage(assistantId, finishThinking);
+        taskId.current = "";
+        active.current = null;
+        setChatLoading(false);
+        void refreshConversations();
+      }
     }
   }
 
-  function toggleThinking(messageId: string) {
-    setMessages((current) =>
-      current.map((message) =>
-        message.id === messageId
-          ? {
-              ...message,
-              thinkingCollapsed: !message.thinkingCollapsed
-            }
-          : message
-      )
-    );
+  async function stopChat() {
+    const previousTask = detachChat();
+    // 停止的是模型生成；已发出的工具裁决只能向后端重新核对。
+    const controller = new AbortController();
+    active.current = controller;
+    setLookup("checking");
+    let report = "已停止当前聊天请求";
+    try {
+      if (previousTask) await stopChatTask(previousTask);
+    } catch (error) {
+      report = error instanceof Error ? error.message : "停止聊天失败";
+    }
+    if (active.current === controller) await loadConversation(conversationId, report);
   }
 
   const filteredConversations = useMemo(() => {
     const keyword = conversationSearch.trim().toLowerCase();
-    if (!keyword) {
-      return conversations;
-    }
-    return conversations.filter((item) =>
+    return keyword ? conversations.filter(item =>
       `${item.title ?? ""} ${item.description ?? ""}`.toLowerCase().includes(keyword)
-    );
+    ) : conversations;
   }, [conversationSearch, conversations]);
 
   return {
-    userId,
-    notice,
-    conversationId,
-    conversations,
-    filteredConversations,
-    conversationSearch,
-    question,
-    deepThinking,
-    chatLoading,
-    messages,
-    refreshConversations,
-    setConversationSearch,
-    setQuestion,
-    setDeepThinking,
-    sendMessage,
-    stopActiveChat,
-    stopChat: () => stopActiveChat(true),
-    selectConversation,
-    newConversation,
-    toggleThinking
+    userId, notice, conversationId, filteredConversations, conversationSearch, question, deepThinking,
+    chatLoading, messages, pending, lookup, composerBlocked, refreshConversations, setConversationSearch,
+    setQuestion, setDeepThinking, sendMessage: () => runTurn(), submitDecision: (approved: boolean) => runTurn(approved),
+    stopChat, selectConversation, newConversation, retryLookup: () => loadConversation(conversationId),
+    toggleThinking: (id: string) => updateMessage(id, message => ({ ...message, thinkingCollapsed: !message.thinkingCollapsed }))
   };
 }

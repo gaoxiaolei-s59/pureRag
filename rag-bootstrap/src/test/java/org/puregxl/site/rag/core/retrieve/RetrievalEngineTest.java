@@ -1,6 +1,7 @@
 package org.puregxl.site.rag.core.retrieve;
 
 import org.junit.jupiter.api.Test;
+import org.puregxl.site.rag.confirm.ConfirmCall;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
 import org.puregxl.site.rag.core.intent.IntentNode;
 import org.puregxl.site.rag.core.intent.NodeScoreFilters;
@@ -87,8 +88,8 @@ class RetrievalEngineTest {
                         .build()
         ));
         when(multiChannelRetrievalEngine.search(subIntent, 5)).thenReturn(List.of());
-        when(mcpToolDispatcher.call(intentNode, "缓考申请需要什么材料", 2, "user-1"))
-                .thenReturn("{\"answer\":\"缓考申请需要证明材料\"}");
+        when(mcpToolDispatcher.dispatch(intentNode, "缓考申请需要什么材料", 2, "user-1"))
+                .thenReturn(new McpToolDispatcher.DispatchResult("{\"answer\":\"缓考申请需要证明材料\"}", null));
 
         RetrievalContext result = retrievalEngine.retrieval(List.of(subIntent), 5, "user-1");
 
@@ -99,6 +100,28 @@ class RetrievalEngineTest {
                 结果：{"answer":"缓考申请需要证明材料"}""");
         assertThat(result.hasMcp()).isTrue();
         assertThat(result.getKbContext()).isEmpty();
-        verify(mcpToolDispatcher).call(intentNode, "缓考申请需要什么材料", 2, "user-1");
+        verify(mcpToolDispatcher).dispatch(intentNode, "缓考申请需要什么材料", 2, "user-1");
+    }
+
+    @Test
+    void retrievalCollectsEveryPendingCallInSubQuestionAndNodeOrder() {
+        var dispatcher = mock(McpToolDispatcher.class);
+        var retrieval = new RetrievalEngine(mock(MultiChannelRetrievalEngine.class), Runnable::run,
+                new NodeScoreFilters(), dispatcher);
+        var first = IntentNode.builder().kind(IntentKind.MCP).mcpToolId("write-a").build();
+        var second = IntentNode.builder().kind(IntentKind.MCP).mcpToolId("write-b").build();
+        var a = NodeScore.builder().intentNode(first).build();
+        var b = NodeScore.builder().intentNode(second).build();
+        var one = new ConfirmCall("write-a", "A", "{}");
+        var two = new ConfirmCall("write-b", "B", "{}");
+        when(dispatcher.dispatch(first, "一", 3, "7")).thenReturn(new McpToolDispatcher.DispatchResult("", one));
+        when(dispatcher.dispatch(second, "一", 3, "7")).thenReturn(new McpToolDispatcher.DispatchResult("", two));
+        when(dispatcher.dispatch(first, "二", 3, "7")).thenReturn(new McpToolDispatcher.DispatchResult("", one));
+
+        var result = retrieval.retrieval(List.of(new SubQuestionIntent("一", List.of(a, b)),
+                new SubQuestionIntent("二", List.of(a))), 3, "7");
+
+        assertThat(result.getPendingCalls()).containsExactly(one, two, one);
+        assertThat(result.hasMcp()).isFalse();
     }
 }

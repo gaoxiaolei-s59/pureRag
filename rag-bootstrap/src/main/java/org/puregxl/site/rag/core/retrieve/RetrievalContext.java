@@ -4,7 +4,7 @@ import cn.hutool.core.util.StrUtil;
 import lombok.Builder;
 import lombok.Data;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
-import org.puregxl.site.rag.core.intent.SubQuestionIntent;
+import org.puregxl.site.rag.confirm.ConfirmCall;
 
 import java.util.List;
 import java.util.Map;
@@ -35,6 +35,10 @@ public class RetrievalContext {
      * 顺序与最终喂给模型的顺序保持一致，供评测旁路直接读取。
      */
     private List<RetrievedChunk> retrievedChunks;
+
+    /** 尚未执行的调用，保持子问题与意图节点的原始顺序。 */
+    @Builder.Default
+    private List<ConfirmCall> pendingCalls = List.of();
 
     /**
      * 是否存在 MCP 上下文

@@ -32,6 +32,13 @@ describe("intent form", () => {
     expect(form.enabled).toBe(true);
   });
 
+  it("should round-trip MCP confirmation and clear it when switching to KB", () => {
+    const form = createEditIntentForm({ id: "tool", name: "写入", kind: "MCP", requireConfirm: 1 });
+    expect(form.requireConfirm).toBe(true);
+    expect(buildIntentNodePayload(form).requireConfirm).toBe(1);
+    expect(buildIntentNodePayload({ ...form, kind: 0 }).requireConfirm).toBe(0);
+  });
+
   it("buildIntentNodePayload should trim text and normalize optional fields", () => {
     const payload = buildIntentNodePayload({
       kbId: "",
@@ -47,6 +54,7 @@ describe("intent form", () => {
       kind: 0,
       sortOrder: " 3 ",
       enabled: true,
+      requireConfirm: false,
       promptSnippet: " snippet ",
       promptTemplate: " template ",
       paramPromptTemplate: " "
@@ -66,6 +74,7 @@ describe("intent form", () => {
       kind: 0,
       sortOrder: 3,
       enabled: 1,
+      requireConfirm: 0,
       promptSnippet: "snippet",
       promptTemplate: "template",
       paramPromptTemplate: undefined

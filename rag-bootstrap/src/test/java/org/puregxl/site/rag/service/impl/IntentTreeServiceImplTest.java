@@ -26,6 +26,26 @@ import static org.mockito.Mockito.when;
 class IntentTreeServiceImplTest {
 
     @Test
+    void mcpConfirmationSettingSurvivesOlderClientsAndResetsWhenTheKindChanges() {
+        var mapper = mock(IntentTreeMapper.class);
+        var cache = mock(IntentTreeCacheManager.class);
+        var service = new IntentTreeServiceImpl(mock(IntentClassifier.class), mock(KnowledgeBaseMapper.class),
+                mapper, cache);
+        var create = IntentNodeCreateRequest.builder().kind(1).mcpToolId("approve").requireConfirm(1).build();
+        service.createIntentNode(create);
+        var inserted = ArgumentCaptor.forClass(IntentNodeDO.class);
+        verify(mapper).insert(inserted.capture());
+        var record = inserted.getValue();
+        assertThat(record.getRequireConfirm()).isEqualTo(1);
+        when(mapper.selectById("7")).thenReturn(record);
+
+        service.updateIntentNode("7", IntentNodeUpdateRequest.builder().kind(1).mcpToolId("approve").build());
+        assertThat(service.getIntentNodeById("7").getRequireConfirm()).isEqualTo(1);
+        service.updateIntentNode("7", IntentNodeUpdateRequest.builder().kind(0).requireConfirm(1).build());
+        assertThat(service.getIntentNodeById("7").getRequireConfirm()).isZero();
+    }
+
+    @Test
     void queryIntentNodeMapsClassifierNodesToResponses() {
         IntentClassifier intentClassifier = mock(IntentClassifier.class);
         KnowledgeBaseMapper knowledgeBaseMapper = mock(KnowledgeBaseMapper.class);

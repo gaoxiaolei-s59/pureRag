@@ -741,3 +741,78 @@
     padding: 0 12px 10px;
   }
 }
+
+.confirmation {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--chat-line);
+  border-radius: 12px;
+  background: var(--chat-panel);
+  color: var(--chat-text);
+}
+
+.confirmation h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.confirmation h2 svg { color: var(--chat-brand); }
+
+.confirmation ul {
+  padding: 0;
+  margin: 14px 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.confirmation li { min-width: 0; overflow-wrap: anywhere; }
+.confirmation li strong { font-size: 14px; }
+.confirmation li code { margin-left: 8px; color: var(--chat-muted); }
+.confirmation pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--chat-panel-strong);
+  font: 13px/1.6 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.confirmation-actions button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--chat-line);
+  border-radius: 8px;
+  background: var(--chat-panel);
+  color: var(--chat-text);
+}
+
+.confirmation-actions button:first-child { background: var(--chat-brand); border-color: transparent; color: #fff; }
+.confirmation-actions button:disabled { opacity: .55; }
+.composer-hint button { margin-left: 8px; border: 0; color: var(--chat-brand); background: transparent; }
+.composer-hint [role="status"] { color: var(--chat-muted); }
+.chat-history-toggle, .chat-sidebar-backdrop { display: none; }
+@media (max-width: 860px) {
+  .chat-history-toggle { display: grid; margin-right: auto; }
+  .chat-sidebar.mobile-open {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    width: min(300px, 88vw);
+    height: 100dvh;
+  }
+  .chat-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    border: 0;
+    background: rgb(0 0 0 / 35%);
+  }
+}

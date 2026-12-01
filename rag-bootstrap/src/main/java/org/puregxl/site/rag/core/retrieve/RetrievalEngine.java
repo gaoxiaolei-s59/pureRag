@@ -5,12 +5,14 @@ import cn.hutool.core.util.StrUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
+import org.puregxl.site.rag.confirm.ConfirmCall;
 import org.puregxl.site.rag.core.intent.NodeScore;
 import org.puregxl.site.rag.core.intent.NodeScoreFilters;
 import org.puregxl.site.rag.core.intent.SubQuestionIntent;
 import org.puregxl.site.rag.core.retrieve.mcp.McpToolDispatcher;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +48,7 @@ public class RetrievalEngine implements RetrievalService{
                                 return buildSubQuestionContext(subIntent, defaultTopK, currentUserId);
                             } catch (Exception e) {
                                 log.error("子问题上下文构建失败，降级为空上下文，question：{}", subIntent.getSubQuestion(), e);
-                                return new SubQuestionContext(subIntent.getSubQuestion(), "", "", Map.of(), List.of());
+                                return new SubQuestionContext(subIntent.getSubQuestion(), "", "", Map.of(), List.of(), List.of());
                             }
                         },
                         retrievalBuildExecutor
@@ -86,6 +88,7 @@ public class RetrievalEngine implements RetrievalService{
                 .kbContext(kbContext)
                 .mcpContext(mcpContext)
                 .intentChunks(intentChunks)
+                .pendingCalls(contexts.stream().flatMap(context -> context.pendingCalls().stream()).toList())
                 .retrievedChunks(retrievedChunks)
                 .build();
     }
@@ -99,7 +102,7 @@ public class RetrievalEngine implements RetrievalService{
      */
     private SubQuestionContext buildSubQuestionContext(SubQuestionIntent subIntent, int TopK, String currentUserId) {
         if (subIntent == null || StrUtil.isBlank(subIntent.getSubQuestion())) {
-            return new SubQuestionContext("", "", "", Map.of(), List.of());
+            return new SubQuestionContext("", "", "", Map.of(), List.of(), List.of());
         }
         List<NodeScore> nodeScores = CollUtil.isEmpty(subIntent.getNodeScores()) ? List.of() : subIntent.getNodeScores();
 
@@ -107,11 +110,12 @@ public class RetrievalEngine implements RetrievalService{
 
         List<RetrievedChunk> search = multiChannelRetrievalEngine.search(subIntent, TopK);
 
-        String mcpContext = CollUtil.isEmpty(mcp) ? "" : executeMcpAndMerge(subIntent.getSubQuestion(), mcp, TopK, currentUserId);
+        List<ConfirmCall> pendingCalls = new ArrayList<>();
+        String mcpContext = CollUtil.isEmpty(mcp) ? "" : executeMcpAndMerge(subIntent.getSubQuestion(), mcp, TopK, currentUserId, pendingCalls);
 
         String kbContext = buildKbContext(subIntent.getSubQuestion(), search);
 
-        return new SubQuestionContext(subIntent.getSubQuestion(), kbContext, mcpContext, Map.of(), search);
+        return new SubQuestionContext(subIntent.getSubQuestion(), kbContext, mcpContext, Map.of(), search, pendingCalls);
     }
 
     /**
@@ -120,17 +124,19 @@ public class RetrievalEngine implements RetrievalService{
      * @param mcp
      * @return
      */
-    private String executeMcpAndMerge(String subQuestion, List<NodeScore> mcp, int defaultTopK, String currentUserId) {
-        List<McpToolResult> toolResults = mcp.stream()
-                .filter(nodeScore -> nodeScore != null && nodeScore.getIntentNode() != null)
-                .map(nodeScore -> {
-                    String toolName = nodeScore.getIntentNode().getMcpToolId();
-                    int toolTopK = normalizeToolTopK(nodeScore.getIntentNode().getTopK(), defaultTopK);
-                    String result = mcpToolDispatcher.call(nodeScore.getIntentNode(), subQuestion, toolTopK, currentUserId);
-                    return StrUtil.isBlank(result) ? null : new McpToolResult(toolName, result.trim());
-                })
-                .filter(Objects::nonNull)
-                .toList();
+    private String executeMcpAndMerge(String subQuestion, List<NodeScore> mcp, int defaultTopK,
+                                      String currentUserId, List<ConfirmCall> pendingCalls) {
+        List<McpToolResult> toolResults = new ArrayList<>();
+        for (NodeScore score : mcp) {
+            var node = score.getIntentNode();
+            int topK = normalizeToolTopK(node.getTopK(), defaultTopK);
+            var outcome = mcpToolDispatcher.dispatch(node, subQuestion, topK, currentUserId);
+            if (outcome.pendingCall() != null) {
+                pendingCalls.add(outcome.pendingCall());
+            } else if (StrUtil.isNotBlank(outcome.result())) {
+                toolResults.add(new McpToolResult(node.getMcpToolId(), outcome.result().trim()));
+            }
+        }
 
         if (CollUtil.isEmpty(toolResults)) {
             return "";
@@ -182,7 +188,8 @@ public class RetrievalEngine implements RetrievalService{
                                       String kbContext,
                                       String mcpContext,
                                       Map<String, List<RetrievedChunk>> intentChunks,
-                                      List<RetrievedChunk> retrievedChunks) {
+                                      List<RetrievedChunk> retrievedChunks,
+                                      List<ConfirmCall> pendingCalls) {
     }
 
     private record McpToolResult(String toolName, String result) {

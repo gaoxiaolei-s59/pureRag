@@ -24,7 +24,7 @@ class IntentTreeCacheManagerTest {
         IntentTreeCacheManager cacheManager = new IntentTreeCacheManager(stringRedisTemplate);
 
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.get("pureragent:intent:tree")).thenReturn("""
+        when(valueOperations.get("pureragent:intent:tree:v2")).thenReturn("""
                 [
                   {
                     "recordId": "db-1",

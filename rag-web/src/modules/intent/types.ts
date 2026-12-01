@@ -13,6 +13,7 @@ export type IntentNode = {
   topK?: number;
   sortOrder?: number;
   enabled?: number;
+  requireConfirm?: number;
   promptSnippet?: string;
   promptTemplate?: string;
   paramPromptTemplate?: string;
@@ -34,6 +35,7 @@ export type IntentNodePayload = {
   kind: number;
   sortOrder?: number;
   enabled?: number;
+  requireConfirm?: number;
   promptSnippet?: string;
   promptTemplate?: string;
   paramPromptTemplate?: string;

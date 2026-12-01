@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.puregxl.site.rag.confirm.PendingConfirmation;
 import org.puregxl.site.rag.config.SearchChannelProperties;
 import org.puregxl.site.rag.core.intent.IntentResolver;
 import org.puregxl.site.rag.core.intent.SubQuestionIntent;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -75,12 +77,34 @@ public class ChatPipeLine {
         // 5.非 SYSTEM 问题统一进入多通道检索链路，避免继续走旧的默认 Collection 单路检索。
         String question = context.getQuestion().trim();
         RetrievalContext retrievalContext = retrieval(context);
+        if (retrievalContext != null && CollUtil.isNotEmpty(retrievalContext.getPendingCalls())) {
+            if (StrUtil.hasBlank(context.getUserId(), context.getConversationId())) {
+                throw new ClientException("此操作需要用户确认，请在登录后的会话中发起");
+            }
+            // 仅保存最终参数和已完成的检索结果。等待期间释放请求线程，确认时复用本轮快照。
+            context.setPendingConfirmation(new PendingConfirmation(UUID.randomUUID().toString(),
+                    context.getConversationId(), question, context.isDeepThinking(), answerMemory,
+                    retrievalContext.getKbContext(), retrievalContext.getMcpContext(), retrievalContext.getPendingCalls()));
+            return null;
+        }
         ChatRequest request = buildChatRequest(question, retrievalContext, answerMemory, context.isDeepThinking());
 
         log.info("[RAG问答] 开始流式生成，taskId={}, conversationId={}, hasKb={}, hasMcp={}",
                 context.getTaskId(), context.getConversationId(),
                 retrievalContext != null && retrievalContext.hasKb(),
                 retrievalContext != null && retrievalContext.hasMcp());
+        return llmService.streamChat(request, context.getCallback());
+    }
+
+    /** 续跑从生成步骤开始，保留首轮的历史、知识库片段和已返回的只读工具结果。 */
+    public StreamCancellationHandle answerAfterConfirmation(StreamChatContext context, PendingConfirmation pending,
+                                                            String confirmedResults) {
+        RetrievalContext retrieval = RetrievalContext.builder()
+                .kbContext(pending.kbContext())
+                .mcpContext(StrUtil.isBlank(pending.mcpContext()) ? confirmedResults
+                        : pending.mcpContext() + "\n\n" + confirmedResults)
+                .build();
+        ChatRequest request = buildChatRequest(pending.question(), retrieval, pending.history(), pending.deepThinking());
         return llmService.streamChat(request, context.getCallback());
     }
 

@@ -10,6 +10,7 @@ describe("UploadDocumentModal", () => {
         loading={false}
         kbDetail={{ id: "kb-1", name: "产品知识库", embeddingModel: "qwen", collectionName: "kb_product" }}
         sourceType="file"
+        file={null}
         sourceUrl=""
         scheduleEnabled={false}
         scheduleCron=""

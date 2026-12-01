@@ -13,7 +13,7 @@ spring:
     mcp:
       server:
         annotation-scanner:
-          enabled: false
+          enabled: true
         name: rag-mcp
         version: 1.0.0
         instructions: "RAG MCP server exposing search and answer tools with fileId citations."

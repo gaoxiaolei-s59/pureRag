@@ -86,6 +86,9 @@ public class IntentNode {
      */
     private String mcpToolId;
 
+    /** MCP 工具执行前是否强制确认，1 开启，0 使用服务端的只读声明。 */
+    private Integer requireConfirm;
+
     /**
      * 节点级检索 TopK（可选）
      * 未配置时回退到全局 TopK

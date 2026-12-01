@@ -1,6 +1,11 @@
 package org.puregxl.site.rag.controller;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
+import org.puregxl.site.rag.confirm.ConfirmationCard;
+import org.springframework.web.bind.annotation.RequestBody;
 import lombok.extern.slf4j.Slf4j;
 import org.puregxl.site.rag.Idempotent.IdempotentSubmit;
 import org.puregxl.site.rag.config.RAGDefaultProperties;
@@ -37,6 +42,22 @@ public class RagChatController {
         return emitter;
     }
 
+
+    @GetMapping("/rag/v1/chat/confirm/pending")
+    public Result<ConfirmationCard> pending(@RequestParam String conversationId) {
+        return Results.success(ragChatService.pendingConfirmation(conversationId));
+    }
+
+    /** 客户端只提交决策；账号来自登录上下文，工具和参数来自服务端冻结的快照。 */
+    @PostMapping(value = "/rag/v1/chat/confirm", produces = "text/event-stream;charset=UTF-8")
+    public SseEmitter confirm(@RequestBody @Valid ConfirmRequest request) {
+        SseEmitter emitter = new SseEmitter(ragDefaultProperties.getSseTimeoutMs());
+        ragChatService.confirm(request.conversationId(), request.messageId(), request.approved(), emitter);
+        return emitter;
+    }
+
+    public record ConfirmRequest(@NotBlank String conversationId, @NotBlank String messageId,
+                                 @NotNull Boolean approved) {}
 
     /**
      * 停止大模型调用

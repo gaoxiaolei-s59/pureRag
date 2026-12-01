@@ -12,6 +12,15 @@ export type MemoryQueryMessage = {
   content: string;
 };
 
+export type ConfirmationCard = {
+  messageId: string;
+  conversationId: string;
+  question: string;
+  calls: { name: string; displayName: string; arguments: string }[];
+};
+
+export type ConfirmationDecision = Pick<ConfirmationCard, "conversationId" | "messageId"> & { approved: boolean };
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -29,5 +38,6 @@ export type ChatHandlers = {
   onThinking?: (text: string) => void;
   onToken: (text: string) => void;
   onError: (message: string) => void;
+  onConfirm: (card: ConfirmationCard) => void;
   onDone: () => void;
 };

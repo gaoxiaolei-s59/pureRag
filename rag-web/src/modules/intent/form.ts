@@ -18,6 +18,7 @@ export type IntentFormState = {
   kind: number;
   sortOrder: string;
   enabled: boolean;
+  requireConfirm: boolean;
   promptSnippet: string;
   promptTemplate: string;
   paramPromptTemplate: string;
@@ -38,6 +39,7 @@ export function createEmptyIntentForm(): IntentFormState {
     kind: 0,
     sortOrder: "0",
     enabled: true,
+    requireConfirm: false,
     promptSnippet: "",
     promptTemplate: "",
     paramPromptTemplate: ""
@@ -68,6 +70,7 @@ export function createEditIntentForm(node: IntentNode): IntentFormState {
     kind: kindCodeFromValue(node.kind),
     sortOrder: node.sortOrder != null ? String(node.sortOrder) : "0",
     enabled: node.enabled === 1,
+    requireConfirm: node.requireConfirm === 1,
     promptSnippet: node.promptSnippet ?? "",
     promptTemplate: node.promptTemplate ?? "",
     paramPromptTemplate: node.paramPromptTemplate ?? ""
@@ -92,6 +95,7 @@ export function buildIntentNodePayload(form: IntentFormState): IntentNodePayload
     kind: form.kind,
     sortOrder: form.sortOrder.trim() ? Number(form.sortOrder) : 0,
     enabled: form.enabled ? 1 : 0,
+    requireConfirm: form.kind === 1 && form.requireConfirm ? 1 : 0,
     promptSnippet: normalizeOptionalText(form.promptSnippet),
     promptTemplate: normalizeOptionalText(form.promptTemplate),
     paramPromptTemplate: normalizeOptionalText(form.paramPromptTemplate)

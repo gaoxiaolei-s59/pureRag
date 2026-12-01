@@ -139,6 +139,16 @@ export function IntentFormModal({
             />
           </label>
         </div>
+        {form.kind === 1 && (
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={form.requireConfirm}
+              onChange={(event) => onFormChange((current) => ({ ...current, requireConfirm: event.target.checked }))}
+            />
+            执行工具前需用户确认
+          </label>
+        )}
         <label className="toggle">
           <input
             checked={form.enabled}

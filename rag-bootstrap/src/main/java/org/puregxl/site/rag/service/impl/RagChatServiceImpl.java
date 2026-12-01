@@ -8,6 +8,11 @@ import org.puregxl.site.framework.web.SseEmitterSender;
 import org.puregxl.site.infra.chat.StreamCallback;
 import org.puregxl.site.infra.chat.StreamCancellationHandle;
 import org.puregxl.site.infra.framework.convention.ChatMessage;
+import org.puregxl.site.rag.confirm.ConfirmCall;
+import org.puregxl.site.rag.confirm.ConfirmationCard;
+import org.puregxl.site.rag.confirm.ConfirmationStore;
+import org.puregxl.site.rag.confirm.PendingConfirmation;
+import org.puregxl.site.rag.core.retrieve.mcp.McpToolDispatcher;
 import org.puregxl.site.rag.pipeline.ChatPipeLine;
 import org.puregxl.site.rag.pipeline.StreamChatContext;
 import org.puregxl.site.rag.service.MemoryService;
@@ -19,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 @Service
 @RequiredArgsConstructor
@@ -27,6 +33,8 @@ public class RagChatServiceImpl implements RagChatService {
     private final ChatPipeLine chatPipeLine;
     private final MemoryService memoryService;
     private final StreamTaskManager streamTaskManager;
+    private final ConfirmationStore confirmations;
+    private final McpToolDispatcher tools;
 
     /**
      * 发起一次 SSE 流式问答。
@@ -38,33 +46,83 @@ public class RagChatServiceImpl implements RagChatService {
             throw new ClientException("用户问题不能为空");
         }
 
+        String userId = currentUserId();
+        if (StrUtil.isAllNotBlank(userId, conversationId) && confirmations.find(userId, conversationId) != null) {
+            throw new ClientException("请先处理当前会话的工具确认");
+        }
+        runStream(userQuestion.trim(), conversationId, userId, Boolean.TRUE.equals(deepThinking), emitter,
+                chatPipeLine::execute);
+    }
+
+    @Override
+    public ConfirmationCard pendingConfirmation(String conversationId) {
+        return confirmations.find(currentUserId(), conversationId);
+    }
+
+    /** 原子领取用户看到的快照，刷新、重复点击或并发请求都不能重复执行工具。 */
+    @Override
+    public void confirm(String conversationId, String messageId, boolean approved, SseEmitter emitter) {
+        String userId = currentUserId();
+        PendingConfirmation pending = confirmations.claim(userId, conversationId, messageId);
+        runStream(pending.question(), conversationId, userId, pending.deepThinking(), emitter, context -> {
+            if (!approved) {
+                context.getCallback().onContent("已拒绝本次待确认的工具调用。");
+                context.getCallback().onComplete();
+                return null;
+            }
+            StringBuilder results = new StringBuilder();
+            int completed = 0;
+            for (ConfirmCall call : pending.calls()) {
+                if (streamTaskManager.markCancelledIfRequested(context.getTaskId())) {
+                    return null;
+                }
+                try {
+                    String result = tools.executeConfirmed(call);
+                    results.append("工具：").append(call.name()).append("\n结果：").append(result).append("\n");
+                    completed++;
+                } catch (RuntimeException ex) {
+                    // 远程调用可能已发生副作用。停止执行后续工具，也不自动重试。
+                    context.getCallback().onContent("已收到 " + completed + " 项工具调用的结果。工具「"
+                            + call.displayName() + "」的执行结果无法确认，请核对业务记录。后续待确认工具已停止。");
+                    context.getCallback().onComplete();
+                    return null;
+                }
+            }
+            return chatPipeLine.answerAfterConfirmation(context, pending, results.toString());
+        });
+    }
+
+    /** 初次提问和确认续跑共用 SSE 生命周期，只有产生回答的回调才保存本轮问答。 */
+    private void runStream(String question, String conversationId, String userId, boolean deepThinking,
+                           SseEmitter emitter, Function<StreamChatContext, StreamCancellationHandle> action) {
         String taskId = IdUtil.fastSimpleUUID();
-        String currentUserId = currentUserId();
         SseEmitterSender sender = new SseEmitterSender(emitter);
         AtomicBoolean finished = new AtomicBoolean(false);
         sender.sendEvent("task", taskId);
-
         StreamChatContext context = StreamChatContext.builder()
-                .question(userQuestion.trim())
-                .conversationId(conversationId)
-                .taskId(taskId)
-                .deepThinking(Boolean.TRUE.equals(deepThinking))
-                .userId(currentUserId)
-                .callback(buildSseCallback(taskId, conversationId, currentUserId, userQuestion.trim(), sender, finished))
+                .question(question).conversationId(conversationId).taskId(taskId)
+                .deepThinking(deepThinking).userId(userId)
+                .callback(buildSseCallback(taskId, conversationId, userId, question, sender, finished))
                 .build();
-
         try {
-            StreamCancellationHandle handle = chatPipeLine.execute(context);
-            if (!finished.get() && handle != null) {
+            StreamCancellationHandle handle = action.apply(context);
+            PendingConfirmation pending = context.getPendingConfirmation();
+            if (pending != null) {
+                if (!streamTaskManager.markCancelledIfRequested(taskId)) {
+                    confirmations.save(userId, pending);
+                    if (streamTaskManager.markCompleted(taskId)) {
+                        sender.sendEvent("confirm", ConfirmationCard.from(pending));
+                        sender.complete();
+                    } else {
+                        confirmations.claim(userId, conversationId, pending.messageId());
+                    }
+                }
+                streamTaskManager.unregister(taskId);
+            } else if (!finished.get() && handle != null) {
                 streamTaskManager.bindHandle(taskId, handle);
             }
         } catch (Exception ex) {
-            if (streamTaskManager.markFailed(taskId)) {
-                finished.set(true);
-                sender.sendEvent("error", ex.getMessage());
-                sender.fail(ex);
-            }
-            streamTaskManager.unregister(taskId);
+            context.getCallback().onError(ex);
         }
     }
 

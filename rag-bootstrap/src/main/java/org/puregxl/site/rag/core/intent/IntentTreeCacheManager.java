@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class IntentTreeCacheManager {
 
-    private static final String INTENT_CACHE_KEY = "pureragent:intent:tree";
+    private static final String INTENT_CACHE_KEY = "pureragent:intent:tree:v2";
     private static final long CACHE_EXPIRE_DAYS = 7L;
     private static final TypeReference<List<IntentNode>> INTENT_LIST_TYPE = new TypeReference<>() {
     };

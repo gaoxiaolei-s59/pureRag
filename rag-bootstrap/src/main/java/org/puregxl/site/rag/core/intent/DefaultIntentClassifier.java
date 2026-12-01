@@ -118,6 +118,7 @@ public class DefaultIntentClassifier implements IntentClassifier{
                     .kind(IntentKind.fromCode(nodeDO.getKind()))
                     .collectionName(nodeDO.getCollectionName())
                     .mcpToolId(nodeDO.getMcpToolId())
+                    .requireConfirm(nodeDO.getRequireConfirm())
                     .topK(nodeDO.getTopK())
                     .promptSnippet(nodeDO.getPromptSnippet())
                     .promptTemplate(nodeDO.getPromptTemplate())

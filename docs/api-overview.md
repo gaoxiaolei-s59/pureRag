@@ -415,6 +415,14 @@
 
 - 返回数据：SSE 事件流。
 
+### 工具调用确认
+
+聊天返回 SSE 事件 `confirm` 时，本次连接结束。数据包含 `messageId`、`conversationId`、`question` 和 `calls`。每个调用包含工具名 `name`、展示名 `displayName` 和 JSON 字符串 `arguments`。前端展示本次实际参数，用户可同意或拒绝整组调用。
+
+- 刷新页面后，使用 `GET /rag/v1/chat/confirm/pending?conversationId=...` 读取当前用户的待确认卡片，超过 15 分钟后返回空数据。
+- 使用 `POST /rag/v1/chat/confirm` 提交 JSON，例如 `{"conversationId":"c1","messageId":"服务端返回的ID","approved":true}`，响应仍为 SSE。服务端原子领取卡片，并按快照参数执行。拒绝会直接返回拒绝结果，重复提交会提示卡片已失效。
+- MCP 节点设置 `requireConfirm=1` 后始终弹出卡片。取值为 0 时，仅带有明确只读声明的工具可直接运行。部署前执行 [MySQL 字段迁移](../rag-bootstrap/src/main/resources/db/manual/20261129_mcp_tool_confirm.sql)。
+
 ### 停止模型调用
 
 - 方法：`POST`

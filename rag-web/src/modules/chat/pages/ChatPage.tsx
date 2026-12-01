@@ -18,12 +18,13 @@ import {
   Search,
   Send,
   Settings,
+  ShieldCheck,
   Sun,
   ThumbsDown,
   ThumbsUp,
   UploadCloud
 } from "lucide-react";
-import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAppTheme } from "../../../app/theme";
 import { useAuthGuard } from "../../../hooks/useAuthGuard";
@@ -39,9 +40,11 @@ export function ChatPage() {
   const { theme, isDarkTheme, toggleTheme } = useAppTheme();
   const [smartSearch, setSmartSearch] = useState(false);
 
+  const [showHistory, setShowHistory] = useState(false);
+  const confirmationRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    void chat.refreshConversations();
-  }, []);
+    confirmationRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [chat.pending?.messageId]);
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
@@ -74,7 +77,8 @@ export function ChatPage() {
 
   return (
     <main className="chat-shell" data-theme={theme}>
-      <aside className="chat-sidebar">
+      {showHistory && <button className="chat-sidebar-backdrop" aria-label="关闭对话列表" onClick={() => setShowHistory(false)} />}
+      <aside id="chat-history" className={`chat-sidebar${showHistory ? " mobile-open" : ""}`}>
         <div className="chat-brand">
           <div className="chat-brand-mark">
             <Bot size={24} />
@@ -84,14 +88,14 @@ export function ChatPage() {
             <button type="button" aria-label="搜索对话">
               <Search size={20} />
             </button>
-            <button type="button" aria-label="折叠侧边栏">
+            <button type="button" aria-label="折叠侧边栏" onClick={() => setShowHistory(false)}>
               <PanelLeft size={20} />
             </button>
           </div>
         </div>
 
         <section className="search-card">
-          <button type="button" className="new-chat-card" onClick={chat.newConversation}>
+          <button type="button" className="new-chat-card" onClick={() => { chat.newConversation(); setShowHistory(false); }}>
             <Plus size={20} />
             开启新对话
           </button>
@@ -123,7 +127,7 @@ export function ChatPage() {
                   type="button"
                   key={conversation.id}
                   className={`conversation-item ${conversation.id === chat.conversationId ? "active" : ""}`}
-                  onClick={() => void chat.selectConversation(conversation)}
+                  onClick={() => { void chat.selectConversation(conversation); setShowHistory(false); }}
                 >
                   <MessageSquareText size={16} />
                   <span>
@@ -155,7 +159,10 @@ export function ChatPage() {
 
       <section className="chat-main">
         <header className="chat-topbar">
-          <span />
+          <button type="button" className="chat-history-toggle theme-toggle-button" aria-label="打开对话列表"
+            aria-controls="chat-history" aria-expanded={showHistory} onClick={() => setShowHistory(true)}>
+            <PanelLeft size={18} />
+          </button>
           <div className="chat-topbar-actions">
             <button type="button" className="upload-button">
               <UploadCloud size={20} />
@@ -240,6 +247,24 @@ export function ChatPage() {
                                 : "正在思考..."
                               : "")}
                         </div>
+                        {chat.pending?.messageId === message.id && (
+                          <section className="confirmation" aria-label="工具执行确认" ref={confirmationRef}>
+                            <h2><ShieldCheck size={18} /> 执行前确认</h2>
+                            <ul>{chat.pending.calls.map((call, i) => (
+                              <li key={i}>
+                                <strong>{call.displayName || call.name}</strong>
+                                {call.displayName && call.displayName !== call.name && <code>{call.name}</code>}
+                                <pre aria-label="调用参数">{call.arguments}</pre>
+                              </li>
+                            ))}</ul>
+                            <div className="confirmation-actions">
+                              <button type="button" disabled={chat.chatLoading || chat.lookup !== "ready"}
+                                onClick={() => void chat.submitDecision(true)}>确认执行</button>
+                              <button type="button" disabled={chat.chatLoading || chat.lookup !== "ready"}
+                                onClick={() => void chat.submitDecision(false)}>拒绝执行</button>
+                            </div>
+                          </section>
+                        )}
                       </div>
                       <div className="turn-actions">
                         <button type="button" aria-label="复制">
@@ -267,7 +292,8 @@ export function ChatPage() {
               value={chat.question}
               onChange={(event) => chat.setQuestion(event.target.value)}
               onKeyDown={handlePromptKeyDown}
-              placeholder="给 PureAgent 发送消息"
+              disabled={chat.composerBlocked}
+              placeholder={chat.pending ? "请先确认或拒绝上方的工具调用" : chat.lookup !== "ready" ? "正在核对会话状态" : "给 PureAgent 发送消息"}
               rows={3}
             />
             <div className="composer-actions">
@@ -298,7 +324,7 @@ export function ChatPage() {
                 <button type="button" className="icon-tool-button" aria-label="添加附件">
                   <Paperclip size={20} />
                 </button>
-                <button type="submit" className="send-button" aria-label="发送" disabled={chat.chatLoading}>
+                <button type="submit" className="send-button" aria-label="发送" disabled={chat.chatLoading || chat.composerBlocked}>
                   {chat.chatLoading ? <Loader2 className="spin" size={18} /> : <Send size={18} />}
                 </button>
               </div>
@@ -306,7 +332,8 @@ export function ChatPage() {
           </form>
 
           <div className="composer-hint">
-            <kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行
+            {chat.notice ? <span role="status">{chat.notice}</span> : <><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行</>}
+            {chat.lookup === "unknown" && <button type="button" onClick={() => void chat.retryLookup()}>重新查询</button>}
           </div>
         </div>
       </section>

@@ -1,11 +1,11 @@
 import { Trash2 } from "lucide-react";
 import { EmptyState } from "../../../components/common/EmptyState";
-import { KnowledgeBase } from "../../knowledge/types";
+import { KnowledgeBaseInfo } from "../../knowledge/types";
 import { IntentNode } from "../types";
 import { intentKindText, intentLevelText } from "../utils";
 
 type IntentDetailPanelProps = {
-  bases: KnowledgeBase[];
+  bases: KnowledgeBaseInfo[];
   selectedIntentDetail: IntentNode | null;
   onCreateChild: (node: IntentNode) => void;
   onEdit: (node: IntentNode) => void;
@@ -55,6 +55,12 @@ export function IntentDetailPanel({
               <span>类型</span>
               <strong>{intentKindText(selectedIntentDetail.kind)}</strong>
             </div>
+            {selectedIntentDetail.kind === "MCP" && (
+              <div className="intent-field-row">
+                <span>执行工具前需用户确认</span>
+                <strong>{selectedIntentDetail.requireConfirm === 1 ? "是" : "否"}</strong>
+              </div>
+            )}
             <div className="intent-field-row">
               <span>知识库</span>
               <strong>{bases.find((item) => item.id === selectedIntentDetail.kbId)?.name || "-"}</strong>
