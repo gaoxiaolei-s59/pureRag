@@ -99,5 +99,11 @@ public class RagPipelineEvalResponse {
         private String docId;
         private String text;
         private Float score;
+        private Float rerankScore;
+        private String docName;
+        private String collectionName;
+        private Integer chunkIndex;
+        private List<String> channels;
+        private List<String> intentIds;
     }
 }

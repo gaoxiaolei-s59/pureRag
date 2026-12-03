@@ -34,4 +34,8 @@ public interface SearchResultPostProcessor {
      * @return 当前处理器输出的 Chunk 列表
      */
     List<RetrievedChunk> process(String query, List<RetrievedChunk> chunks);
+
+    default List<RetrievedChunk> process(String query, List<RetrievedChunk> chunks, List<SearchChannelResult> results) {
+        return process(query, chunks);
+    }
 }

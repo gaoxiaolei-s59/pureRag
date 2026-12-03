@@ -64,6 +64,7 @@ public class MilvusRagRetrievalService implements RagRetrievalService {
                 chunks.add(RetrievedChunk.builder()
                         .id(Objects.toString(entity.get(CHUNK_ID_FIELD), ""))
                         .docId(Objects.toString(entity.get(DOC_ID_FIELD), ""))
+                        .collectionName(collectionName)
                         .text(Objects.toString(entity.get(CONTENT_FIELD), ""))
                         .score(result.getScore())
                         .build());

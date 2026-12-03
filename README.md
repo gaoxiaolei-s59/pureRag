@@ -21,7 +21,6 @@
 - [配置概览](#配置概览)
 - [API 接口](#api-接口)
 - [前端开发](#前端开发)
-- [演进路线](#演进路线)
 - [推荐阅读](#推荐阅读)
 
 ## 快速开始
@@ -135,56 +134,7 @@ RagTest/
 
 ## 核心流程
 
-当前已实现"记忆加载 → 问题改写 → 意图识别 → 知识库检索 → Prompt 组装 → 流式输出"的完整闭环。
-
-```mermaid
-flowchart TD
-    A["前端 / SSE 客户端"] --> B["RagChatController<br/>GET /rag/v1/chat"]
-    B --> C["RagChatServiceImpl.streamChat"]
-    C --> D["创建 StreamChatContext<br/>注册 StreamTaskManager<br/>绑定 SseEmitter 回调"]
-    D --> E["ChatPipeLine.execute"]
-
-    E --> F["loadMemory(context)"]
-    F --> F2["并行读取已保存的摘要与最近对话"]
-    F2 --> G["Rewrite(context, memory)"]
-
-    G --> G1["MutiQueryRewriteService<br/>结合最近 4 轮对话改写问题"]
-    G1 --> G2["输出 rewrittenQuestion / subQuestions"]
-    G2 --> H["resolveIntents(context)"]
-
-    H --> H1["IntentResolver<br/>对子问题或改写后问题做意图识别"]
-    H1 --> H2["DefaultIntentClassifier<br/>命中 SYSTEM / KB / MCP 等意图"]
-
-    H2 --> I{"是否全部为 SYSTEM 意图?"}
-    I -->|是| J["handleSystemOnly"]
-    J --> J1["跳过 embedding"]
-    J1 --> J2["跳过知识库检索"]
-    J2 --> J3["组装用户长期记忆、历史消息和当前问题"]
-    J3 --> N["llmService.streamChat"]
-
-    I -->|否| K["进入 RAG 检索链路"]
-    K --> K1["确定 retrievalQuestion<br/>优先 rewrittenQuestion"]
-    K1 --> K2["embeddingService.embed(retrievalQuestion)"]
-    K2 --> K3["RagRetrievalService.searchSimilarChunks"]
-    K3 --> K4["MilvusRagRetrievalService<br/>查询默认 collection + topK"]
-    K4 --> K5["返回 RetrievedChunk 列表"]
-
-    K5 --> L["buildChatRequest"]
-    L --> L1["加载 rag-system-prompt.txt"]
-    L1 --> L2["把 chunks 拼进 {{context}}"]
-    L2 --> L3["拼接摘要、用户长期记忆、最近消息和当前问题"]
-    L3 --> N["llmService.streamChat"]
-
-    N --> O["流式回调"]
-    O --> O1["onThinking -> SSE 推送思考过程"]
-    O --> O2["onContent -> SSE 推送正文"]
-    O --> O3["onComplete -> 保存用户消息和助手回复到记忆"]
-
-    O3 --> P["提交本轮问答和长期记忆待办"]
-    P --> Q["后台刷新会话摘要与用户长期记忆"]
-```
-
-详细说明见：[RAG 检索全流程架构文档](./docs/rag-retrieval-architecture.md)
+聊天入口加载会话记忆，改写问题后按子问题识别意图。知识库检索按意图选择范围，可组合向量、BM25、图谱和联网结果，经过融合和精排后生成回答。对需要用户确认的 MCP 调用，聊天页展示服务端冻结的参数，确认后继续本轮回答。[检索流程图和参数](./docs/rag-retrieval-architecture.md) · [工具确认与部署 SQL](./docs/api-overview.md#工具调用确认)
 
 ## 配置概览
 
@@ -281,17 +231,6 @@ npm run preview
 - **知识库管理**：文件上传、分块策略配置、知识库列表
 - **MCP 配置**：MCP 工具管理与连接配置
 
-## 演进路线
-
-当前版本已完成"会话记忆 + 问题改写 + 意图识别 + 默认知识库检索 + 流式回答"闭环。以下为后续规划：
-
-| 优先级 | 方向 | 说明 |
-|--------|------|------|
-| P0 | 意图驱动路由 | 意图节点动态路由到具体 `kbId / collectionName`，而非统一查默认集合 |
-| P1 | MCP 执行链路 | MCP 意图识别已具备，接入工具调用到主问答编排 |
-| P2 | Rerank 接入 | `infra` 已有 RerankService，接入检索与 Prompt 组装之间 |
-| P3 | 多意图编排 | 支持 KB / MCP 混合场景下的多意图联合处理 |
-
 ## 推荐阅读
 
 ### 文档
@@ -309,7 +248,3 @@ npm run preview
 7. `rag-bootstrap/src/main/java/org/puregxl/site/rag/core/intent/DefaultIntentClassifier.java` — 意图分类
 8. `rag-bootstrap/src/main/java/org/puregxl/site/rag/retrieval/impl/MilvusRagRetrievalService.java` — Milvus 检索
 9. `rag-bootstrap/src/main/resources/prompt/rag-system-prompt.txt` — 系统 Prompt 模板
-
-## 一句话总结
-
-`RagTest` 已实现从"记忆 → 改写 → 意图 → 检索 → 生成"的 RAG 全链路闭环；下一步的重点是让命中的意图真正驱动知识库路由和工具调用，完成从分类到执行的最后一公里。

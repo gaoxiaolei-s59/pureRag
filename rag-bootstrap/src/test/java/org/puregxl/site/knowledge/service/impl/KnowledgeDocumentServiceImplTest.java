@@ -2,6 +2,8 @@ package org.puregxl.site.knowledge.service.impl;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
+import org.puregxl.site.knowledge.event.KnowledgeDocumentChanged;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeBaseDO;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeChunkDO;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeDocumentDO;
@@ -34,6 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class KnowledgeDocumentServiceImplTest {
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
 
     @AfterEach
     void tearDown() {
@@ -62,7 +65,7 @@ class KnowledgeDocumentServiceImplTest {
                 messageQueueProducer,
                 scheduleExecMapper,
                 scheduleMapper,
-                embeddingService);
+                embeddingService, events);
 
         KnowledgeDocumentDO document = KnowledgeDocumentDO.builder()
                 .id("doc-1")
@@ -133,7 +136,7 @@ class KnowledgeDocumentServiceImplTest {
                 messageQueueProducer,
                 scheduleExecMapper,
                 scheduleMapper,
-                embeddingService);
+                embeddingService, events);
 
         KnowledgeDocumentDO document = KnowledgeDocumentDO.builder()
                 .id("doc-1")
@@ -161,6 +164,7 @@ class KnowledgeDocumentServiceImplTest {
         UserContext.setUserContext(UserInfoDTO.builder().userId("user-1").build());
 
         service.executeChunk("doc-1");
+        verify(events).publishEvent(new KnowledgeDocumentChanged("doc-1"));
 
         verify(fileParseService).parseFileByTika("rustfs://test/docs/doc-1/demo.pdf");
         verify(vectorResourceService).deleteDocumentChunks("kb_collection", "doc-1");
@@ -207,7 +211,7 @@ class KnowledgeDocumentServiceImplTest {
                 messageQueueProducer,
                 scheduleExecMapper,
                 scheduleMapper,
-                embeddingService);
+                embeddingService, events);
 
         KnowledgeDocumentDO document = KnowledgeDocumentDO.builder()
                 .id("doc-1")
@@ -229,6 +233,7 @@ class KnowledgeDocumentServiceImplTest {
         when(knowledgeDocumentMapper.updateById(any(KnowledgeDocumentDO.class))).thenReturn(1);
 
         service.executeChunk("doc-1");
+        verify(events).publishEvent(new KnowledgeDocumentChanged("doc-1"));
 
         verify(knowledgeChunkMapper, times(1)).insert(any(KnowledgeChunkDO.class));
         var vectorCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
@@ -261,7 +266,7 @@ class KnowledgeDocumentServiceImplTest {
                 messageQueueProducer,
                 scheduleExecMapper,
                 scheduleMapper,
-                embeddingService);
+                embeddingService, events);
 
         KnowledgeDocumentDO document = KnowledgeDocumentDO.builder()
                 .id("doc-1")

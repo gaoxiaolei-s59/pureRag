@@ -3,6 +3,7 @@ package org.puregxl.site.rag.core.retrieve;
 import org.junit.jupiter.api.Test;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
 import org.puregxl.site.rag.config.RAGDefaultProperties;
+import org.puregxl.site.rag.config.SearchChannelProperties;
 import org.puregxl.site.rag.core.intent.SubQuestionIntent;
 import org.puregxl.site.rag.core.retrieve.channel.DefaultSearchChannelProcessor;
 import org.puregxl.site.rag.core.retrieve.channel.RerankSearchChannelProcess;
@@ -32,7 +33,7 @@ class MultiChannelRetrievalEngineTest {
         MultiChannelRetrievalEngine retrievalEngine = new MultiChannelRetrievalEngine(
                 List.of(globalChannel, disabledChannel, intentChannel),
                 List.of(new DefaultSearchChannelProcessor(), new RerankSearchChannelProcess(rerankService, ragDefaultProperties)),
-                Runnable::run
+                Runnable::run, new SearchChannelProperties()
         );
         SubQuestionIntent subIntent = new SubQuestionIntent("OA 怎么申请", List.of());
         RetrievedChunk intentChunk = RetrievedChunk.builder()
@@ -89,7 +90,7 @@ class MultiChannelRetrievalEngineTest {
         MultiChannelRetrievalEngine retrievalEngine = new MultiChannelRetrievalEngine(
                 List.of(failedChannel, successChannel),
                 List.of(new DefaultSearchChannelProcessor()),
-                Runnable::run
+                Runnable::run, new SearchChannelProperties()
         );
         SubQuestionIntent subIntent = new SubQuestionIntent("报销制度", List.of());
         RetrievedChunk chunk = RetrievedChunk.builder().id("chunk-ok").text("报销需要发票").score(0.8F).build();

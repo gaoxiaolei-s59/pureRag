@@ -13,6 +13,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import lombok.RequiredArgsConstructor;
+import org.puregxl.site.knowledge.event.KnowledgeDocumentChanged;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeBaseDO;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeChunkDO;
@@ -86,6 +88,8 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
     private final KnowledgeDocumentScheduleMapper scheduleMapper;
 
     private final EmbeddingService embeddingService;
+
+    private final ApplicationEventPublisher events;
 
     @Value("${rag.chunk-topic:knowledge-document-chunk_topic}")
     private String chunkTopic = "knowledge-document-chunk_topic";
@@ -238,6 +242,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                 .eq(KnowledgeChunkDO::getDocId, docId)
                 .set(KnowledgeChunkDO::getDeleted, 1)
                 .set(KnowledgeChunkDO::getUpdatedBy, currentUserId()));
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
     }
 
     @Override
@@ -252,6 +257,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
      * @param requestParam
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateKnowledgeDocument(String docId, KnowledgeDocumentUpdateRequest requestParam) {
         if (requestParam == null) {
             throw new ClientException("文档更新参数不能为空");
@@ -283,6 +289,9 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
                         : requestParam.getScheduleCron())
                 .build();
         syncDocumentSchedule(scheduleDocument);
+        if (requestParam.getEnabled() != null) {
+            events.publishEvent(new KnowledgeDocumentChanged(docId));
+        }
     }
 
     @Override
@@ -407,6 +416,7 @@ public class KnowledgeDocumentServiceImpl implements KnowledgeDocumentService {
             if (updated != 1) {
                 throw new ServiceException("更新文档分块状态失败");
             }
+            events.publishEvent(new KnowledgeDocumentChanged(docId));
         } catch (ClientException | ServiceException ex) {
             markDocumentChunkFailed(document.getId());
             throw ex;

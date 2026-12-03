@@ -13,7 +13,10 @@ public enum SearchChannelType {
     /**
      * 全局检索
      */
-    GLOBAL("global", "全局检索");
+    GLOBAL("global", "全局检索"),
+    KEYWORD("keyword", "关键词检索"),
+    GRAPH("graph", "图谱检索"),
+    WEB_SEARCH("web-search", "联网检索");
 
     private final String code;
 

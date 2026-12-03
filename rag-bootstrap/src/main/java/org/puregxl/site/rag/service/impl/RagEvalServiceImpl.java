@@ -154,6 +154,12 @@ public class RagEvalServiceImpl implements RagEvalService {
                         .docId(chunk.getDocId())
                         .text(chunk.getText())
                         .score(chunk.getScore())
+                        .rerankScore(chunk.getRerankScore())
+                        .docName(chunk.getDocName())
+                        .collectionName(chunk.getCollectionName())
+                        .chunkIndex(chunk.getChunkIndex())
+                        .channels(chunk.getChannels())
+                        .intentIds(chunk.getIntentIds())
                         .build())
                 .toList();
     }

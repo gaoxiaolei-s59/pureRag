@@ -2,7 +2,6 @@ package org.puregxl.site.rag.core.retrieve.channel;
 
 import lombok.RequiredArgsConstructor;
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.util.StrUtil;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
 import org.springframework.stereotype.Component;
 
@@ -44,19 +43,9 @@ public class DefaultSearchChannelProcessor implements SearchResultPostProcessor{
             if (chunk == null) {
                 continue;
             }
-            String deduplicateKey = resolveDeduplicateKey(chunk);
+            String deduplicateKey = chunk.identityKey();
             deduplicatedChunks.putIfAbsent(deduplicateKey, chunk);
         }
         return List.copyOf(deduplicatedChunks.values());
-    }
-
-    private String resolveDeduplicateKey(RetrievedChunk chunk) {
-        if (StrUtil.isNotBlank(chunk.getId())) {
-            return "id:" + chunk.getId().trim();
-        }
-        if (StrUtil.isNotBlank(chunk.getText())) {
-            return "text:" + chunk.getText().trim();
-        }
-        return "object:" + System.identityHashCode(chunk);
     }
 }

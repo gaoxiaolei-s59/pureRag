@@ -69,16 +69,16 @@ public class BaiLianRerankClient implements RerankClient {
         List<RetrievedChunk> dedup = new ArrayList<>(candidates.size());
         Set<String> seen = new HashSet<>();
         for (RetrievedChunk rc : candidates) {
-            if (seen.add(rc.getId())) {
+            if (seen.add(rc.identityKey())) {
                 dedup.add(rc);
             }
         }
 
-        if (topN <= 0 || dedup.size() <= topN) {
+        if (topN <= 0) {
             return dedup;
         }
 
-        return doRerank(query, dedup, topN, target);
+        return doRerank(query, dedup, Math.min(dedup.size(), topN), target);
     }
 
     private List<RetrievedChunk> doRerank(String query, List<RetrievedChunk> candidates, int topN, ModelTarget target) {
@@ -162,10 +162,12 @@ public class BaiLianRerankClient implements RerankClient {
             }
 
             RetrievedChunk hit = score != null
-                    ? new RetrievedChunk(src.getId(), src.getDocId(), src.getText(), score)
+                    ? src.toBuilder().score(score).rerankScore(score).build()
                     : src;
+            if (!addedIds.add(src.identityKey())) {
+                continue;
+            }
             reranked.add(hit);
-            addedIds.add(src.getId());
 
             if (reranked.size() >= topN) {
                 break;
@@ -174,7 +176,7 @@ public class BaiLianRerankClient implements RerankClient {
 
         if (reranked.size() < topN) {
             for (RetrievedChunk c : candidates) {
-                if (addedIds.add(c.getId())) {
+                if (addedIds.add(c.identityKey())) {
                     reranked.add(c);
                 }
                 if (reranked.size() >= topN) {

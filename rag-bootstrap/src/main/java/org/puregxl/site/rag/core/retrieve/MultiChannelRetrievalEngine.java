@@ -2,6 +2,7 @@ package org.puregxl.site.rag.core.retrieve;
 
 import cn.hutool.core.util.StrUtil;
 import lombok.RequiredArgsConstructor;
+import org.puregxl.site.rag.config.SearchChannelProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.puregxl.site.infra.framework.convention.RetrievedChunk;
 import org.puregxl.site.rag.core.intent.SubQuestionIntent;
@@ -11,11 +12,16 @@ import org.puregxl.site.rag.core.retrieve.channel.SearchResultPostProcessor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 多通道检索引擎
@@ -37,6 +43,7 @@ public class MultiChannelRetrievalEngine {
     private final List<SearchResultPostProcessor> searchResultPostProcessors;
 
     private final Executor MultiChannelRetrievalexecutor;
+    private final SearchChannelProperties properties;
 
     /**
      * 执行单个子问题的多通道检索，并聚合所有通道结果。
@@ -46,7 +53,22 @@ public class MultiChannelRetrievalEngine {
             return List.of();
         }
         List<SearchChannelResult> searchChannelResults = executeSearchChannel(subIntent, defaultTopK);
-        return executePostProcessors(subIntent, searchChannelResults);
+        var chunks = executePostProcessors(subIntent, searchChannelResults);
+        var scope = subIntent.resolvedScope();
+        if (scope != null && scope.directed()) {
+            Map<String, Set<String>> owners = new LinkedHashMap<>();
+            for (var score : scope.intents()) {
+                var node = score.getIntentNode();
+                owners.computeIfAbsent(node.getCollectionName().trim(), name -> new LinkedHashSet<>()).add(node.getId());
+            }
+            for (var chunk : chunks) {
+                var intentIds = owners.get(chunk.getCollectionName());
+                if (intentIds != null) {
+                    chunk.setIntentIds(List.copyOf(intentIds));
+                }
+            }
+        }
+        return chunks;
     }
 
 
@@ -77,7 +99,7 @@ public class MultiChannelRetrievalEngine {
         List<RetrievedChunk> processedChunks = chunks;
         for (SearchResultPostProcessor postProcessor : enabledPostProcessors) {
             try {
-                processedChunks = postProcessor.process(subIntent.getSubQuestion(), processedChunks);
+                processedChunks = postProcessor.process(subIntent.getSubQuestion(), processedChunks, searchChannelResults);
                 if (processedChunks == null) {
                     processedChunks = List.of();
                 }
@@ -124,17 +146,8 @@ public class MultiChannelRetrievalEngine {
 
         //多通道并行返回结果
         List<CompletableFuture<SearchChannelResult>> completableFutures = enabledSearchChannel.stream()
-                .map(searchChannel -> CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                SearchChannelResult result = searchChannel.search(subIntent, defaultTopK);
-                                return result == null ? emptyResult(searchChannel) : result;
-                            } catch (Exception e) {
-                                log.error("通道执行失败，降级为空结果，name：{}", searchChannel.getName(), e);
-                                return emptyResult(searchChannel);
-                            }
-                        }
-                , MultiChannelRetrievalexecutor)).toList();
+                .map(channel -> startChannel(channel, subIntent, defaultTopK))
+                .toList();
 
         int successCount = 0;
         int failCount = 0;
@@ -163,6 +176,22 @@ public class MultiChannelRetrievalEngine {
                 searchChannelResults.size(), successCount, failCount, totalChunks);
 
         return searchChannelResults;
+    }
+
+    private CompletableFuture<SearchChannelResult> startChannel(SearchChannel channel, SubQuestionIntent intent, int budget) {
+        try {
+            return CompletableFuture.supplyAsync(() -> channel.search(intent, budget), MultiChannelRetrievalexecutor)
+                    .orTimeout(Math.max(1, properties.getChannelTimeoutMs()), TimeUnit.MILLISECONDS)
+                    .handle((result, error) -> {
+                        if (error != null) {
+                            log.warn("检索通道异常或超时，name={}", channel.getName(), error);
+                        }
+                        return result == null ? emptyResult(channel) : result;
+                    });
+        } catch (RejectedExecutionException ex) {
+            log.warn("检索线程池已满，跳过通道 {}", channel.getName());
+            return CompletableFuture.completedFuture(emptyResult(channel));
+        }
     }
 
     private boolean isChannelEnabled(SearchChannel searchChannel, SubQuestionIntent subIntent) {

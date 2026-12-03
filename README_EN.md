@@ -21,7 +21,6 @@
 - [Configuration](#configuration)
 - [API Endpoints](#api-endpoints)
 - [Frontend Development](#frontend-development)
-- [Roadmap](#roadmap)
 - [Recommended Reading](#recommended-reading)
 
 ## Quick Start
@@ -135,56 +134,7 @@ RagTest/
 
 ## Core Pipeline
 
-The current pipeline implements a complete loop: memory loading → query rewriting → intent recognition → knowledge-base retrieval → prompt assembly → streaming output.
-
-```mermaid
-flowchart TD
-    A["Frontend / SSE Client"] --> B["RagChatController<br/>GET /rag/v1/chat"]
-    B --> C["RagChatServiceImpl.streamChat"]
-    C --> D["Create StreamChatContext<br/>Register StreamTaskManager<br/>Bind SseEmitter callbacks"]
-    D --> E["ChatPipeLine.execute"]
-
-    E --> F["loadMemory(context)"]
-    F --> F2["Load saved summary and recent messages in parallel"]
-    F2 --> G["Rewrite(context, memory)"]
-
-    G --> G1["MutiQueryRewriteService<br/>Rewrite the question using the latest 4 turns"]
-    G1 --> G2["Produce rewrittenQuestion / subQuestions"]
-    G2 --> H["resolveIntents(context)"]
-
-    H --> H1["IntentResolver<br/>Classify the rewritten question or sub-questions"]
-    H1 --> H2["DefaultIntentClassifier<br/>Hit SYSTEM / KB / MCP intents"]
-
-    H2 --> I{"Are all intents SYSTEM?"}
-    I -->|Yes| J["handleSystemOnly"]
-    J --> J1["Skip embedding"]
-    J1 --> J2["Skip knowledge retrieval"]
-    J2 --> J3["Assemble user memory, history and current question"]
-    J3 --> N["llmService.streamChat"]
-
-    I -->|No| K["Enter the RAG retrieval path"]
-    K --> K1["Determine retrievalQuestion<br/>Prefer rewrittenQuestion"]
-    K1 --> K2["embeddingService.embed(retrievalQuestion)"]
-    K2 --> K3["RagRetrievalService.searchSimilarChunks"]
-    K3 --> K4["MilvusRagRetrievalService<br/>Query default collection + topK"]
-    K4 --> K5["Return RetrievedChunk list"]
-
-    K5 --> L["buildChatRequest"]
-    L --> L1["Load rag-system-prompt.txt"]
-    L1 --> L2["Inject chunks into {{context}}"]
-    L2 --> L3["Assemble summary, user memory, recent history and current question"]
-    L3 --> N["llmService.streamChat"]
-
-    N --> O["Streaming callbacks"]
-    O --> O1["onThinking -> Push thinking tokens through SSE"]
-    O --> O2["onContent -> Push answer tokens through SSE"]
-    O --> O3["onComplete -> Save user and assistant messages into memory"]
-
-    O3 --> P["Commit turn and pending user-memory job"]
-    P --> Q["Refresh summary and user facts in the background"]
-```
-
-For an in-depth walkthrough, see: [RAG Retrieval Architecture](./docs/rag-retrieval-architecture.md)
+The chat pipeline loads conversation memory, rewrites the question, and resolves intents per subquestion. Knowledge retrieval combines scoped Milvus results with optional BM25, LightRAG and web results. Weighted reciprocal rank fusion and reranking select evidence for generation. The chat UI displays the exact arguments for tools that require approval and resumes the same turn after the user decides. [Retrieval flow](./docs/rag-retrieval-architecture.md) · [Tool confirmation and database migration](./docs/api-overview.md#工具调用确认)
 
 ## Configuration
 
@@ -270,17 +220,6 @@ Built with React 19 + Vite 6, using React Router 7 for routing and Lucide React 
 - **Knowledge Base**: File upload, chunking strategy configuration, KB file list
 - **MCP Configuration**: MCP tool management and connection settings
 
-## Roadmap
-
-The current version has a working loop for memory, rewriting, intent recognition, default KB retrieval, and streaming output. Planned improvements:
-
-| Priority | Area | Description |
-|----------|------|-------------|
-| P0 | Intent-driven routing | Route queries to specific `kbId / collectionName` based on matched intent, instead of always querying the default collection |
-| P1 | MCP execution pipeline | MCP intent recognition is ready; connect tool execution into the main chat orchestration |
-| P2 | Rerank integration | `infra` already has `RerankService`; insert reranking between retrieval and prompt assembly |
-| P3 | Multi-intent orchestration | Support combined KB + MCP intent scenarios in a single query |
-
 ## Recommended Reading
 
 ### Documentation
@@ -298,7 +237,3 @@ The current version has a working loop for memory, rewriting, intent recognition
 7. `rag-bootstrap/src/main/java/org/puregxl/site/rag/core/intent/DefaultIntentClassifier.java` — Intent classification
 8. `rag-bootstrap/src/main/java/org/puregxl/site/rag/retrieval/impl/MilvusRagRetrievalService.java` — Milvus retrieval
 9. `rag-bootstrap/src/main/resources/prompt/rag-system-prompt.txt` — System prompt template
-
-## One-Sentence Summary
-
-`RagTest` implements a complete RAG pipeline from memory → rewrite → intent → retrieval → generation; the next step is to let matched intents dynamically route knowledge bases and drive tool execution — closing the last mile from classification to action.

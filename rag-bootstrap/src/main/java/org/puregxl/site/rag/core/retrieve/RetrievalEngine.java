@@ -75,7 +75,8 @@ public class RetrievalEngine implements RetrievalService{
         contexts.stream()
                 .map(SubQuestionContext::intentChunks)
                 .filter(Objects::nonNull)
-                .forEach(intentChunks::putAll);
+                .forEach(group -> group.forEach((intentId, hits) ->
+                        intentChunks.computeIfAbsent(intentId, ignored -> new ArrayList<>()).addAll(hits)));
 
         List<RetrievedChunk> retrievedChunks = contexts.stream()
                 .map(SubQuestionContext::retrievedChunks)
@@ -115,7 +116,13 @@ public class RetrievalEngine implements RetrievalService{
 
         String kbContext = buildKbContext(subIntent.getSubQuestion(), search);
 
-        return new SubQuestionContext(subIntent.getSubQuestion(), kbContext, mcpContext, Map.of(), search, pendingCalls);
+        Map<String, List<RetrievedChunk>> byIntent = new LinkedHashMap<>();
+        for (var chunk : search) {
+            for (var intentId : chunk.getIntentIds()) {
+                byIntent.computeIfAbsent(intentId, ignored -> new ArrayList<>()).add(chunk);
+            }
+        }
+        return new SubQuestionContext(subIntent.getSubQuestion(), kbContext, mcpContext, byIntent, search, pendingCalls);
     }
 
     /**
@@ -179,7 +186,15 @@ public class RetrievalEngine implements RetrievalService{
             if (retrievedChunk == null || StrUtil.isBlank(retrievedChunk.getText())) {
                 continue;
             }
-            builder.append("\n").append(displayIndex++).append(". ").append(retrievedChunk.getText().trim());
+            builder.append("\n").append(displayIndex++).append(". ");
+            if (StrUtil.isNotBlank(retrievedChunk.getDocName())) {
+                builder.append('【').append(retrievedChunk.getDocName());
+                if (retrievedChunk.getChunkIndex() != null) {
+                    builder.append(" #").append(retrievedChunk.getChunkIndex());
+                }
+                builder.append("】");
+            }
+            builder.append(retrievedChunk.getText().trim());
         }
         return displayIndex > 1 ? builder.toString() : "";
     }

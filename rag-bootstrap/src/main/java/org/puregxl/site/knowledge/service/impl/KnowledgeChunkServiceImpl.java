@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
+import org.puregxl.site.knowledge.event.KnowledgeDocumentChanged;
+import org.springframework.context.ApplicationEventPublisher;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeChunkDO;
 import org.puregxl.site.knowledge.dao.entity.KnowledgeDocumentDO;
 import org.puregxl.site.knowledge.dao.mapper.KnowledgeChunkMapper;
@@ -29,6 +31,8 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
     private final KnowledgeChunkMapper knowledgeChunkMapper;
 
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
+
+    private final ApplicationEventPublisher events;
 
     @Override
     public java.util.List<KnowledgeChunkResponse> listKnowledgeChunks(String docId) {
@@ -71,6 +75,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
             throw new ServiceException("新增 Chunk 失败");
         }
         refreshDocumentChunkCount(docId);
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
         return BeanUtil.toBean(chunk, KnowledgeChunkResponse.class);
     }
 
@@ -96,6 +101,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
         if (updated != 1) {
             throw new ServiceException("更新 Chunk 失败");
         }
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
     }
 
     @Override
@@ -107,11 +113,12 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
                 .updatedBy(currentUserId())
                 .deleted(1)
                 .build();
-        int updated = knowledgeChunkMapper.updateById(update);
+        int updated = knowledgeChunkMapper.deleteById(update);
         if (updated != 1) {
             throw new ServiceException("删除 Chunk 失败");
         }
         refreshDocumentChunkCount(docId);
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
     }
 
     @Override
@@ -126,6 +133,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
         if (updated != 1) {
             throw new ServiceException("更新 Chunk 启用状态失败");
         }
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
     }
 
     @Override
@@ -138,6 +146,7 @@ public class KnowledgeChunkServiceImpl implements KnowledgeChunkService {
                         request == null ? null : request.getChunkIds())
                 .set(KnowledgeChunkDO::getEnabled, enabled ? 1 : 0)
                 .set(KnowledgeChunkDO::getUpdatedBy, currentUserId()));
+        events.publishEvent(new KnowledgeDocumentChanged(docId));
     }
 
     private KnowledgeDocumentDO getDocument(String docId) {

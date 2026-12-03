@@ -22,6 +22,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * RAG 检索命中结果
  * <p>
@@ -31,7 +33,7 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder
+@Builder(toBuilder = true)
 public class RetrievedChunk {
 
     /**
@@ -57,4 +59,24 @@ public class RetrievedChunk {
      * 数值越大表示与查询的相关性越高
      */
     private Float score;
+    private Float rerankScore;
+    private String docName;
+    private String collectionName;
+    private Integer chunkIndex;
+    @Builder.Default
+    private List<String> channels = List.of();
+    @Builder.Default
+    private List<String> intentIds = List.of();
+
+    public RetrievedChunk(String id, String docId, String text, Float score) {
+        this.id = id;
+        this.docId = docId;
+        this.text = text;
+        this.score = score;
+    }
+
+    /** 各检索和重排阶段共用分片主键，无主键的外部结果按正文识别。 */
+    public String identityKey() {
+        return id != null && !id.isBlank() ? "id:" + id.trim() : "text:" + (text == null ? "" : text.trim());
+    }
 }
